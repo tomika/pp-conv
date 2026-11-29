@@ -39,14 +39,15 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
 # Pillow + numpy: picture preparation, the chord ruler and the automatic detection. Tesseract
 # (hun/eng/osd) measures where the lyric words stand and turns pages upright; hunspell
 # arbitrates between the model's and Tesseract's reading. fontconfig + a font: Java's font
-# manager (Audiveris).
+# manager (Audiveris). poppler-utils (pdfinfo, pdfimages, pdftoppm): PDF pages as pictures for the
+# automatic detection and for reading PDF song sheets.
 ARG LANGUAGES="hun eng"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates python3 python3-pil python3-numpy \
       tesseract-ocr tesseract-ocr-osd $(for l in $LANGUAGES; do echo tesseract-ocr-$l; done) \
       hunspell $(for l in $LANGUAGES; do case $l in hun) echo hunspell-hu;; eng) echo hunspell-en-us;; \
         deu) echo hunspell-de-de;; esac; done) \
-      fontconfig fonts-dejavu-core \
+      fontconfig fonts-dejavu-core poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=vulkan-graft /graft/ /app/
 COPY --from=downloads /out/audiveris /opt/audiveris

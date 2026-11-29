@@ -27,6 +27,8 @@ pp-conv runs them as separate programs or uses them as unmodified libraries.
   in the image under `/usr/share/doc/*/copyright`. Among them:
   - Tesseract OCR (tesseract-ocr, with the hun, eng and osd data): Apache License 2.0
   - Hunspell and the Hungarian (magyarispell) and English dictionaries: MPL / GPL / LGPL
+  - Poppler utilities (poppler-utils: pdfinfo, pdfimages, pdftoppm): GNU General Public License v2 or
+    v3; run as separate programs
   - Pillow: MIT-CMU (HPND) License
   - NumPy: BSD 3-Clause License
   - Python: Python Software Foundation License

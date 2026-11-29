@@ -11,9 +11,9 @@ wslc; there are no native builds).
 
 | Operation | Input | Output |
 |---|---|---|
-| `auto` (the default) | any of the pictures below | decided by the picture: `.mxl` for sheet music, `.chp` for a song sheet, a ZIP with one `.chp` per song when the page holds several |
-| `chords` | photo, scan or screenshot of lyrics with chords | ChordPro page (`.chp`) |
-| `chords-split` | the same, a page with several songs | ZIP, one `.chp` per song |
+| `auto` (the default) | any of the pictures below, or a PDF | decided by the picture: `.mxl` for sheet music, `.chp` for a song sheet, a ZIP with one `.chp` per song when the page holds several |
+| `chords` | photo, scan or screenshot of lyrics with chords, or a PDF of them (up to 12 pages) | ChordPro page (`.chp`) |
+| `chords-split` | the same, a page (or PDF) with several songs | ZIP, one `.chp` per song |
 | `score` | sheet music picture or PDF | compressed MusicXML (`.mxl`) |
 
 Reading a song sheet needs a vision model, and starting llama-server with a model takes from
@@ -38,7 +38,11 @@ each chord goes to the syllable below its left edge. Before that the picture is 
 and scaled ([prepare.py](pic2chp_core/prepare.py)); doubtful chord rows are read again, and
 where the model's word is not in the dictionary but Tesseract read a known word there,
 Tesseract's word wins. Handwriting: the text is read well by the larger models, chord
-positions only approximately.
+positions only approximately. A PDF song sheet is rendered with Poppler and read page by page
+(at most 12 pages): at 300 DPI, or a page that is one picture (a scan, a screenshot printed to
+PDF) at that picture's own resolution when it is lower, so it is never enlarged. A song going
+on over a page break stays one song, and with `chords-split` a page that begins with a title
+begins a new one.
 
 **Sheet music** ([pic2mxl_core](pic2mxl_core)). Audiveris does the optical music recognition
 and exports compressed MusicXML; screenshots whose staff lines are only a few pixels apart are
@@ -50,9 +54,12 @@ Staff notation is recognised by its staves: five thin, equally spaced lines with
 around them, running across a large part of the page; pictures lying on their side are tried
 turned as well. A picture with staves goes to Audiveris (`.mxl`), any other to the vision
 model, which reads it the way `chords-split` does: one song gives a `.chp`, several give a
-ZIP. A PDF always goes to Audiveris. The job tells what was decided: `route` (`score` or
-`chords-auto`), `detected` (kind, number of staves, line spacing, reason) and the result's
-name and media type. Ruled paper, chord diagrams and lyric text are not taken for staves; when
+ZIP. A PDF is judged by its first three pages, rendered with Poppler at 200 DPI (a page that
+is one picture at most at its own resolution): staves on one of them make it sheet music
+(Audiveris reads the PDF itself), otherwise it is a song sheet; a PDF that Poppler cannot
+render goes to Audiveris. The job tells what was decided: `route` (`score` or `chords-auto`),
+`detected` (kind, number of staves, line spacing, reason) and the result's name and media
+type. Ruled paper, chord diagrams and lyric text are not taken for staves; when
 the guess is wrong, ask for the operation explicitly.
 
 **Which model**: with a 12-16 GB GPU `qwen35-9b` (the default; the best on every kind of
@@ -208,6 +215,7 @@ scores the Audiveris steps 6–90 and `audiveris-export` 94.
 │   ├── app.py        the service: settings, models, llama-server host, devices, jobs
 │   ├── api.py        REST endpoints;  web.py: HTTP server, uploads, access rules
 │   ├── detect.py     automatic choice: staves (sheet music) or not (song sheet)
+│   ├── pdfpages.py   PDF pages as pictures (Poppler) for the detection and PDF song sheets
 │   ├── jobs.py       queues, routing of automatic jobs, workers, progress, cancellation, retention
 │   ├── engines.py    detection, chord jobs and score jobs as job runners
 │   ├── llmhost.py    one llama-server kept running between jobs, idle unload

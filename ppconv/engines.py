@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from typing import Dict, List, Mapping, Optional, Tuple
 from pic2chp_core import chordpro, geometry, llm, pipeline
 from pic2mxl_core import engine as mxl_engine
 
-from . import detect
+from . import detect, pdfpages
 from . import options as opts
 from .jobs import Job, JobStatus, Operation, Result, Route
 from .llmhost import LlmHost, ServerSpec
@@ -20,8 +21,10 @@ from .util import Changes
 
 log = logging.getLogger("pp-conv")
 
-CHORD_INPUTS = pipeline.IMAGE_SUFFIXES
+CHORD_INPUTS = tuple(pipeline.IMAGE_SUFFIXES) + (".pdf",)  # a PDF is read page by page (pdfpages.py)
 SCORE_INPUTS = tuple(mxl_engine.IMAGE_SUFFIXES)
+CHORD_PDF_DPI = 300  # PDF song sheet pages are rendered at this resolution
+CHORD_PDF_PAGES = 12  # at most this many pages of a PDF are read as song sheets
 CHP_TYPE = "text/plain; charset=utf-8"
 ZIP_TYPE = "application/zip"
 MXL_TYPE = "application/vnd.recordare.musicxml"
@@ -86,6 +89,80 @@ class DeviceCache:
                 "server": llm.find_server()}
 
 
+class PageStatus:
+    """One page of a multi-page PDF: its share of the reading's progress range (12-97)."""
+
+    LOW, HIGH = 12, 97
+
+    def __init__(self, status: JobStatus, index: int, count: int):
+        self.status = status
+        self.index = index
+        self.count = count
+        self.enabled = status.enabled
+
+    def _scaled(self, percent: int) -> int:
+        span = self.HIGH - self.LOW
+        within = max(0, min(span, int(percent) - self.LOW))
+        return self.LOW + (self.index * span + within) // self.count
+
+    def report(self, percent: int, stage: str) -> None:
+        self.status.report(self._scaled(percent), stage)
+
+    def inference(self, stage: str, completed: int, total: int) -> None:
+        if total > 0:
+            low, high = (20, 35) if stage == "prompt" else (35, 80)
+            self.report(low + (high - low) * min(completed, total) // total, stage)
+        else:
+            self.status.check()
+
+    def log(self, message: str) -> None:
+        self.status.log(message)
+
+    def check(self) -> None:
+        self.status.check()
+
+    def cancelled(self) -> bool:
+        return self.status.cancelled()
+
+
+TITLE_LINE = re.compile(r"^\s*\{(?:title|t):\s*(.*?)\s*\}\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def join_pages(texts: List[str], split: bool) -> str:
+    """The ChordPro text of the pages of one PDF. A song going on over a page break stays one
+    song; when songs are split, a page that begins with a title begins a new song. A page
+    repeating the title of the song before it (a song book's page header) goes on with that
+    song, and the repeated title is dropped."""
+    joined = ""
+    for page in (text.strip("\n") for text in texts):
+        if not page:
+            continue
+        if joined:
+            first = TITLE_LINE.match(page.split("\n", 1)[0])
+            titles = TITLE_LINE.findall(joined)
+            if first and titles and first.group(1).casefold() == titles[-1].casefold():
+                page = page.split("\n", 1)[1].strip("\n") if "\n" in page else ""
+                if not page:
+                    continue
+                first = None
+            joined += "\n{new_song}\n" if split and first else "\n\n"
+        joined += page
+    return joined + "\n"
+
+
+def pdf_pages(job: Job, status: JobStatus) -> List[Path]:
+    """The pages of a PDF song sheet as pictures (at most CHORD_PDF_PAGES)."""
+    count = pdfpages.page_count(job.input_path)
+    if count > CHORD_PDF_PAGES:
+        raise ValueError("the PDF has %d pages; at most %d are read as song sheets (split it, or read it as "
+                         "sheet music)" % (count, CHORD_PDF_PAGES))
+    status.report(3, "render-pdf")
+    pages = pdfpages.render(job.input_path, job.work_dir / "pages", CHORD_PDF_DPI, 1, count, check=status.check)
+    status.log("PDF: %d page%s rendered (at most %d dpi; a page that is a picture at its own resolution)"
+               % (len(pages), "" if len(pages) == 1 else "s", CHORD_PDF_DPI))
+    return pages
+
+
 @dataclass
 class ChordPlan:
     args: object
@@ -132,6 +209,10 @@ class ChordsRunner:
             prompt_file = job.folder / "prompt.txt"
             prompt_file.write_text(job.options["prompt"], encoding="utf-8")
         keep = job.work_dir if job.options.get("keep") else None
+        try:
+            pictures = pdf_pages(job, status) if job.input_path.suffix.lower() == ".pdf" else [job.input_path]
+        except pdfpages.PdfError as exc:
+            raise RuntimeError(str(exc)) from exc
         plan = self.plan(job.options, "chords-split" if split else "chords", prompt_file, keep)
         paths: List[Path] = []
         if plan.preset is not None:
@@ -156,8 +237,15 @@ class ChordsRunner:
             prompt = pipeline.choose_prompt(plan.args, plan.model, split)
             if plan.args.mode == "hybrid" and not geometry.available():
                 status.log("tesseract/numpy missing: chord positions will not be measured")
-            text = pipeline.recognize(server, job.input_path, plan.args, plan.model, prompt=prompt, split=split,
-                                      status=status, note=status.log, keep=keep, devices=spec.devices)
+            texts = []
+            for index, picture in enumerate(pictures):
+                if len(pictures) > 1:
+                    status.log("page %d of %d" % (index + 1, len(pictures)))
+                page_status = status if len(pictures) == 1 else PageStatus(status, index, len(pictures))
+                texts.append(pipeline.recognize(server, picture, plan.args, plan.model, prompt=prompt, split=split,
+                                                status=page_status, note=status.log, keep=keep,
+                                                devices=spec.devices).strip("\n"))
+            text = join_pages(texts, split)
         finally:
             self.llm.release()
         status.report(98, "write")

@@ -7,7 +7,7 @@ column at nearly the same height (a photo may be slightly tilted) form a staff. 
 (many equal lines, no larger gap) and chord diagrams (short grids) do not form wide five-line
 staves, and lyric text does not form five equal thin lines at all. Pictures lying on their
 side are tried turned by 90 degrees as well. No model is involved: it takes a fraction of a
-second.
+second. A PDF is judged by its first pages, rendered with Poppler (pdfpages.py).
 
 Needs numpy and Pillow (both are in the image).
 """
@@ -28,6 +28,8 @@ TRACK_GAP = 0.12  # a staff may be hidden by notes and beams over this share of 
 MIN_COVERAGE = 0.3  # a staff runs across at least this share of the width
 MIN_DENSITY = 0.2  # ... and is found in at least this share of the columns it spans
 WIDE_STAFF = 0.5  # one staff alone counts when it is at least this wide
+PDF_DETECT_DPI = 200  # a printed staff's lines are 10+ pixels apart at this resolution
+PDF_DETECT_PAGES = 3  # a PDF with staves on one of its first pages is sheet music
 
 
 @dataclass
@@ -161,10 +163,42 @@ def classify_image(image) -> Verdict:
     return Verdict("chords", len(staves), interline, turned, reason, widths)
 
 
+def classify_pdf(path: Path) -> Verdict:
+    """A PDF is sheet music when one of its first pages has staves; it is rendered for that.
+
+    Without a renderer, or when the renderer cannot read it, the PDF goes to Audiveris, which
+    reads PDF files itself.
+    """
+    import tempfile
+
+    from PIL import Image
+
+    from . import pdfpages
+
+    if not pdfpages.available():
+        return Verdict("score", reason="PDF: no PDF renderer, so the sheet music engine reads it")
+    try:
+        with tempfile.TemporaryDirectory(prefix="pp-conv-detect-") as folder:
+            pages = pdfpages.render(path, Path(folder), PDF_DETECT_DPI, 1, PDF_DETECT_PAGES)
+            first: Optional[Verdict] = None
+            for number, page in enumerate(pages, 1):
+                with Image.open(page) as image:
+                    image.load()
+                    verdict = classify_image(image)
+                verdict.reason = "PDF page %d: %s" % (number, verdict.reason)
+                if verdict.kind == "score":
+                    return verdict
+                first = first or verdict
+            assert first is not None  # render() returns at least one page
+            return first
+    except (pdfpages.PdfError, OSError, ValueError, MemoryError, Image.DecompressionBombError) as exc:
+        return Verdict("score", reason="PDF not rendered (%s), so the sheet music engine reads it" % exc)
+
+
 def classify(path: Path) -> Verdict:
-    """The verdict for a picture file; a PDF always goes to the score engine (the only one reading PDF)."""
+    """The verdict for a picture file or a PDF."""
     if path.suffix.lower() == ".pdf":
-        return Verdict("score", reason="PDF: only the sheet music engine reads PDF files")
+        return classify_pdf(path)
     from PIL import Image
 
     with Image.open(path) as image:

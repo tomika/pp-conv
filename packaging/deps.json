@@ -1,0 +1,60 @@
+{
+  "_comment": "Third-party files the image build downloads, pinned by SHA-256 (packaging/fetch.py refuses anything that does not match). To upgrade, change url + sha256 together.",
+  "artifacts": {
+    "audiveris": {
+      "version": "5.11.0",
+      "license": "AGPL-3.0",
+      "home": "https://github.com/Audiveris/audiveris",
+      "files": {
+        "linux-x86_64": {
+          "url": "https://github.com/Audiveris/audiveris/releases/download/5.11.0/Audiveris-5.11.0-ubuntu24.04-x86_64.deb",
+          "sha256": "f20113aaa33b3149ec8d6a09b2a7963360e65fafd92d69389987a85bbc3ec7a3"
+        }
+      }
+    },
+    "tessdata-eng": {
+      "version": "4.1.0",
+      "license": "Apache-2.0",
+      "home": "https://github.com/tesseract-ocr/tessdata",
+      "files": {
+        "any": {
+          "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata/4.1.0/eng.traineddata",
+          "sha256": "daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047"
+        }
+      }
+    },
+    "tessdata-hun": {
+      "version": "4.1.0",
+      "license": "Apache-2.0",
+      "home": "https://github.com/tesseract-ocr/tessdata",
+      "files": {
+        "any": {
+          "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata/4.1.0/hun.traineddata",
+          "sha256": "b127f98a078bb824f6252d523207d905eaf74f0002c274ebc79f9c9b6c255a70"
+        }
+      }
+    },
+    "tessdata-deu": {
+      "version": "4.1.0",
+      "license": "Apache-2.0",
+      "home": "https://github.com/tesseract-ocr/tessdata",
+      "files": {
+        "any": {
+          "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata/4.1.0/deu.traineddata",
+          "sha256": "896b3b4956503ab9daa10285db330881b2d74b70d889b79262cc534b9ec699a4"
+        }
+      }
+    },
+    "tessdata-osd": {
+      "version": "4.1.0",
+      "license": "Apache-2.0",
+      "home": "https://github.com/tesseract-ocr/tessdata_fast",
+      "files": {
+        "any": {
+          "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/osd.traineddata",
+          "sha256": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
+        }
+      }
+    }
+  }
+}

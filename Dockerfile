@@ -1,0 +1,71 @@
+# pp-conv: pictures of song sheets (lyrics with chords) -> ChordPro with a llama.cpp vision model,
+# and sheet music pictures/PDFs -> compressed MusicXML with Audiveris, as one REST service with
+# a web page. The vision model stays loaded between requests; with the "auto" operation the
+# service decides from the picture itself which conversion and which result it needs.
+#
+# The image holds NO model: vision models are downloaded at run time, from the web page or by
+# the first job that needs one, into /data/models (mount a volume at /data).
+#
+# Build:  build.cmd   (or: podman|docker|wslc build -t localhost/pp-conv:latest .)
+#
+# BASE is a llama.cpp server image; it supplies llama-server, its CPU backends and at most one
+# GPU backend as a plugin (server-cuda: CUDA 12, server-cuda13: CUDA 13, server-vulkan,
+# server: CPU only). GRAFT_VULKAN=1 adds the Vulkan plugin of VULKAN_BASE to a CUDA image.
+
+ARG BASE=ghcr.io/ggml-org/llama.cpp:server-cuda
+ARG VULKAN_BASE=${BASE}
+ARG GRAFT_VULKAN=0
+
+FROM ${VULKAN_BASE} AS vulkan-graft
+ARG GRAFT_VULKAN
+COPY packaging/graft-vulkan.sh /graft-vulkan.sh
+RUN mkdir /graft && if [ "$GRAFT_VULKAN" = 1 ]; then sh /graft-vulkan.sh /graft; fi
+
+# Pinned downloads (packaging/deps.json, SHA-256 checked by fetch.py): Audiveris with its own
+# Java runtime, and the OCR data it reads titles, lyrics and chord names with.
+FROM ${BASE} AS downloads
+COPY packaging/deps.json packaging/fetch.py /fetch/
+ARG OMR_LANGUAGES=eng,hun
+RUN set -e; fetch="python3 /fetch/fetch.py --dest /tmp/dl"; mkdir -p /out/tessdata; \
+    dpkg-deb -x "$($fetch --platform linux-x86_64 audiveris)" /out/deb; \
+    mv /out/deb/opt/audiveris /out/audiveris; \
+    for lang in $(echo "$OMR_LANGUAGES" | tr ',+' '  '); do \
+      cp "$($fetch "tessdata-$lang")" "/out/tessdata/$lang.traineddata"; \
+    done; \
+    rm -rf /tmp/dl /out/deb
+
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
+# Pillow + numpy: picture preparation, the chord ruler and the automatic detection. Tesseract
+# (hun/eng/osd) measures where the lyric words stand and turns pages upright; hunspell
+# arbitrates between the model's and Tesseract's reading. fontconfig + a font: Java's font
+# manager (Audiveris).
+ARG LANGUAGES="hun eng"
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates python3 python3-pil python3-numpy \
+      tesseract-ocr tesseract-ocr-osd $(for l in $LANGUAGES; do echo tesseract-ocr-$l; done) \
+      hunspell $(for l in $LANGUAGES; do case $l in hun) echo hunspell-hu;; eng) echo hunspell-en-us;; \
+        deu) echo hunspell-de-de;; esac; done) \
+      fontconfig fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=vulkan-graft /graft/ /app/
+COPY --from=downloads /out/audiveris /opt/audiveris
+COPY --from=downloads /out/tessdata /opt/tessdata
+COPY pic2chp_core /opt/pp-conv/pic2chp_core
+COPY pic2mxl_core /opt/pp-conv/pic2mxl_core
+COPY ppconv /opt/pp-conv/ppconv
+COPY pp-conv.py README.md LICENSE.md POLYFORM-NONCOMMERCIAL-1.0.0.txt THIRD_PARTY_NOTICES.md /opt/pp-conv/
+# /data: settings, logs and models/ (mount a volume). HOME is world-writable so the image
+# also runs as an arbitrary --user: Audiveris keeps its configuration there.
+RUN python3 -m compileall -q /opt/pp-conv && mkdir -m 1777 /data /home/ppconv
+ENV PPCONV_DATA=/data PPCONV_HOST=0.0.0.0 PPCONV_PORT=8787 \
+    PIC2CHP_LLAMA_SERVER=/app/llama-server \
+    PIC2MXL_AUDIVERIS=/opt/audiveris PIC2MXL_TESSDATA=/opt/tessdata \
+    HOME=/home/ppconv
+EXPOSE 8787
+WORKDIR /opt/pp-conv
+ENTRYPOINT ["python3", "-B", "/opt/pp-conv/pp-conv.py"]
+CMD ["serve"]
+LABEL org.opencontainers.image.title="pp-conv" \
+      org.opencontainers.image.description="Song sheet and sheet music pictures -> ChordPro / MusicXML, as a REST service" \
+      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"

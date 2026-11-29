@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pp-conv</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img src="/static/icon.svg" alt="" width="26" height="26">
+    <span class="name">pp-conv</span>
+    <span class="version" id="version"></span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="jobs" class="active">Jobs <span class="count" id="tab-jobs-count"></span></button>
+    <button role="tab" data-tab="models">Models <span class="count" id="tab-models-count"></span></button>
+    <button role="tab" data-tab="settings">Settings</button>
+    <button role="tab" data-tab="api">API</button>
+  </nav>
+  <div class="runtime" id="runtime-pill" title="Vision model">
+    <span class="dot"></span><span class="text">connecting…</span>
+  </div>
+</header>
+
+<main>
+  <!-- Jobs ------------------------------------------------------------------------------ -->
+  <section class="tab-panel active" id="tab-jobs">
+    <div class="card">
+      <div class="card-head">
+        <h2>New conversion</h2>
+        <span class="hint">Pictures sent here run exactly like the ones PraiseProjector sends over REST.</span>
+      </div>
+      <form id="convert-form" class="convert">
+        <label class="drop" id="drop">
+          <input type="file" id="files" multiple accept="image/*,.pdf">
+          <span class="drop-text"><strong>Choose pictures</strong> or drop them here</span>
+          <span class="drop-files" id="drop-files"></span>
+        </label>
+        <div class="convert-row">
+          <label class="field inline">
+            <span>Operation</span>
+            <select id="operation"></select>
+          </label>
+          <label class="check"><input type="checkbox" id="show-advanced-job"> Advanced switches</label>
+          <button type="submit" class="primary" id="convert-button" disabled>Convert</button>
+        </div>
+        <details class="options-box" id="job-options-box">
+          <summary>Switches for this conversion <span class="hint">(empty: the saved default)</span></summary>
+          <div id="job-options" class="option-form"></div>
+        </details>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Jobs</h2>
+        <span class="hint" id="job-counts"></span>
+        <span class="spacer"></span>
+        <label class="field inline small">
+          <span>Show</span>
+          <select id="job-filter">
+            <option value="">all</option>
+            <option value="active">waiting and running</option>
+            <option value="done">done</option>
+            <option value="failed">failed</option>
+            <option value="cancelled">cancelled</option>
+          </select>
+        </label>
+        <button type="button" id="clear-finished">Clear finished</button>
+      </div>
+      <div id="jobs" class="jobs"></div>
+    </div>
+  </section>
+
+  <!-- Models ---------------------------------------------------------------------------- -->
+  <section class="tab-panel" id="tab-models">
+    <div class="card">
+      <div class="card-head">
+        <h2>Vision models</h2>
+        <span class="hint" id="models-disk"></span>
+      </div>
+      <div id="machine" class="machine"></div>
+      <div id="models" class="models"></div>
+      <details class="add-model" id="add-model">
+        <summary>Add a model from Hugging Face</summary>
+        <form id="add-model-form" class="add-row">
+          <input type="text" id="add-repo" placeholder="org/name, e.g. unsloth/Qwen3-VL-4B-Instruct-GGUF" autocomplete="off" spellcheck="false">
+          <button type="submit" id="add-lookup">Look up</button>
+        </form>
+        <p class="hint">Any GGUF vision model works that llama.cpp can run: the repository needs single-file
+          quantizations and a multimodal projector (<code>mmproj-*.gguf</code>). Its files are pinned (size and
+          SHA-256) when it is added. Gated repositories need <code>HF_TOKEN</code>.</p>
+        <div id="add-result"></div>
+      </details>
+      <p class="hint" id="models-note">
+        The image contains no model. Models are downloaded on demand into the data volume and verified
+        against the pinned SHA-256. Score conversion (Audiveris) needs none.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Loaded vision model</h2>
+          <span class="spacer"></span>
+          <button type="button" id="llm-load">Load default</button>
+          <button type="button" id="llm-unload">Unload</button>
+        </div>
+        <dl class="facts" id="llm-facts"></dl>
+        <details id="llm-log-box">
+          <summary>llama-server log</summary>
+          <div class="log-tools"><button type="button" id="llm-log-refresh" class="small">Refresh</button></div>
+          <pre class="log" id="llm-log"></pre>
+        </details>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Hardware and engines</h2>
+          <span class="spacer"></span>
+          <button type="button" id="devices-refresh">Detect again</button>
+        </div>
+        <dl class="facts" id="device-facts"></dl>
+      </div>
+    </div>
+
+    <div class="card" id="other-card">
+      <div class="card-head"><h2>Other files in the model folder</h2></div>
+      <div id="other-files"></div>
+    </div>
+  </section>
+
+  <!-- Settings -------------------------------------------------------------------------- -->
+  <section class="tab-panel" id="tab-settings">
+    <div class="card">
+      <div class="card-head">
+        <h2>Default conversion switches</h2>
+        <span class="hint">Used when a request does not set a switch. Empty: the built-in default.</span>
+        <span class="spacer"></span>
+        <label class="check"><input type="checkbox" id="show-advanced-defaults"> Advanced</label>
+      </div>
+      <div id="default-options" class="option-form sections"></div>
+      <div class="actions">
+        <button type="button" class="primary" id="defaults-save">Save defaults</button>
+        <button type="button" id="defaults-revert">Revert</button>
+        <button type="button" id="defaults-clear">Clear all (built-in defaults)</button>
+        <span class="hint" id="defaults-state"></span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Service</h2></div>
+      <div id="service-settings" class="option-form"></div>
+      <div class="actions">
+        <button type="button" class="primary" id="service-save">Save</button>
+        <span class="hint" id="service-state"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- API ------------------------------------------------------------------------------- -->
+  <section class="tab-panel" id="tab-api">
+    <div class="card prose">
+      <h2>REST API</h2>
+      <p>All answers are JSON unless a file is returned. Switches go in <code>options</code> as a JSON
+        object keyed by switch id (see <a href="/api/capabilities" target="_blank">/api/capabilities</a>); a
+        switch that is left out takes the default saved on the Settings page.</p>
+      <table class="api">
+        <tr><td><code>GET /api/capabilities</code></td><td>operations, accepted formats, every switch with its values and defaults</td></tr>
+        <tr><td><code>POST /api/jobs</code></td><td>start a job: the picture as the raw body (<code>?operation=…&amp;format=.jpg&amp;options=…</code>) or as <code>multipart/form-data</code> with <code>file</code>, <code>operation</code>, <code>options</code>; answers <code>202</code> with the job. Without an operation (or with <code>auto</code>) the service looks at the picture: sheet music gives <code>.mxl</code>, a song sheet <code>.chp</code>, or a <code>.zip</code> with one <code>.chp</code> per song when the page holds several (the job's <code>route</code> and <code>detected</code> tell which)</td></tr>
+        <tr><td><code>GET /api/jobs/{id}?since=REV&amp;wait=30</code></td><td>the job (state, percent, stage, log); waits up to 30 s for a change of <code>revision</code></td></tr>
+        <tr><td><code>GET /api/jobs/{id}/result</code></td><td>the result (<code>.chp</code>, <code>.zip</code> or <code>.mxl</code>); <code>?wait=30</code> waits for it</td></tr>
+        <tr><td><code>POST /api/convert</code></td><td>like <code>POST /api/jobs</code>, but answers with the result itself when done (<code>422</code> + job on failure, <code>202</code> + job after <code>?timeout=</code> seconds)</td></tr>
+        <tr><td><code>POST /api/jobs/{id}/cancel</code>, <code>DELETE /api/jobs/{id}</code></td><td>cancel; cancel and forget</td></tr>
+        <tr><td><code>GET /api/status?since=REV&amp;wait=25</code></td><td>everything this page shows, long-polled</td></tr>
+        <tr><td><code>GET /api/models</code>, <code>POST /api/models/download</code>, <code>DELETE /api/models/{model}/{quant}</code></td><td>model management; the listing also tells what this machine has (<code>machine</code>), how each quantization fits (<code>fit</code>, <code>need</code>) and the <code>recommended</code> model</td></tr>
+        <tr><td><code>POST /api/models/lookup</code>, <code>POST /api/models/add</code> <code>{"repo": "org/name"}</code>, <code>DELETE /api/models/{model}</code></td><td>add any Hugging Face GGUF vision model (or the other quantizations of a built-in one), pinned when added; remove it again</td></tr>
+        <tr><td><code>GET /api/llm</code>, <code>POST /api/llm/load</code>, <code>POST /api/llm/unload</code>, <code>GET /api/llm/log</code></td><td>the loaded model</td></tr>
+        <tr><td><code>GET|PUT /api/settings</code></td><td>saved defaults and service settings</td></tr>
+      </table>
+      <h3>Examples</h3>
+<pre class="code">curl -F file=@picture.jpg -OJ http://127.0.0.1:8787/api/convert       # auto: picture.chp, picture.zip or picture.mxl
+
+curl -F file=@sheet.jpg -F operation=chords http://127.0.0.1:8787/api/convert -o sheet.chp
+
+curl -F file=@page.jpg -F operation=chords-split \
+     -F 'options={"model":"qwen35-4b","quant":"Q8_0"}' http://127.0.0.1:8787/api/convert -o songs.zip
+
+curl --data-binary @score.png -H "Content-Type: image/png" \
+     "http://127.0.0.1:8787/api/jobs?operation=score"          # -> {"id": "…", "state": "queued", …}
+curl "http://127.0.0.1:8787/api/jobs/ID/result?wait=60" -o score.mxl</pre>
+      <p>The progress of a job: <code>percent</code> 0–100 and <code>stage</code> (for chords:
+        <code>download-model</code>, <code>load-model</code>, <code>prepare-image</code>, <code>prompt</code>,
+        <code>generate</code>, <code>align-chords</code>; for scores the Audiveris steps). States:
+        <code>queued</code>, <code>running</code>, <code>done</code>, <code>failed</code>, <code>cancelled</code>.</p>
+    </div>
+  </section>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

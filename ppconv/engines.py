@@ -5,6 +5,7 @@ import logging
 import re
 import threading
 import time
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
@@ -12,7 +13,7 @@ from typing import Dict, List, Mapping, Optional, Tuple
 from pic2chp_core import chordpro, geometry, llm, pipeline
 from pic2mxl_core import engine as mxl_engine
 
-from . import detect, pdfpages
+from . import detect, pdfpages, scoretempo
 from . import options as opts
 from .jobs import Job, JobStatus, Operation, Result, Route
 from .llmhost import LlmHost, ServerSpec
@@ -126,6 +127,18 @@ class PageStatus:
 
 
 TITLE_LINE = re.compile(r"^\s*\{(?:title|t):\s*(.*?)\s*\}\s*$", re.IGNORECASE | re.MULTILINE)
+SONG_BREAK_LINE = re.compile(r"^\s*\{\s*(?:new_song|ns)\s*\}\s*$", re.IGNORECASE)
+
+
+def join_columns(texts: List[str]) -> str:
+    """The selected two-column layout describes one song on this page."""
+    columns = []
+    for index, content in enumerate(texts):
+        lines = ["" if SONG_BREAK_LINE.match(line) else line for line in content.split("\n")]
+        if index:
+            lines = [TITLE_LINE.sub(r"{comment: \1}", line) for line in lines]
+        columns.append(chordpro.normalize("\n".join(lines)).strip("\n"))
+    return "\n\n".join(column for column in columns if column)
 
 
 def join_pages(texts: List[str], split: bool) -> str:
@@ -210,7 +223,17 @@ class ChordsRunner:
             prompt_file.write_text(job.options["prompt"], encoding="utf-8")
         keep = job.work_dir if job.options.get("keep") else None
         try:
-            pictures = pdf_pages(job, status) if job.input_path.suffix.lower() == ".pdf" else [job.input_path]
+            if job.input_path.suffix.lower() == ".pdf":
+                pages = []
+                for picture in pdf_pages(job, status):
+                    status.check()
+                    if job.options.get("pdf_layout") == "two-columns":
+                        pages.append(pdfpages.chord_columns(picture, rotate=job.options.get("rotate") or "auto",
+                                                           lang=job.options.get("lang"), note=status.log))
+                    else:
+                        pages.append([picture])
+            else:
+                pages = [[job.input_path]]
         except pdfpages.PdfError as exc:
             raise RuntimeError(str(exc)) from exc
         plan = self.plan(job.options, "chords-split" if split else "chords", prompt_file, keep)
@@ -234,17 +257,32 @@ class ChordsRunner:
             after = self.llm.status()
             if after["loads"] != before["loads"] or before["state"] != "ready":
                 status.log("model loaded in %s s" % after.get("loadSeconds"))
-            prompt = pipeline.choose_prompt(plan.args, plan.model, split)
             if plan.args.mode == "hybrid" and not geometry.available():
                 status.log("tesseract/numpy missing: chord positions will not be measured")
             texts = []
-            for index, picture in enumerate(pictures):
-                if len(pictures) > 1:
-                    status.log("page %d of %d" % (index + 1, len(pictures)))
-                page_status = status if len(pictures) == 1 else PageStatus(status, index, len(pictures))
-                texts.append(pipeline.recognize(server, picture, plan.args, plan.model, prompt=prompt, split=split,
-                                                status=page_status, note=status.log, keep=keep,
-                                                devices=spec.devices).strip("\n"))
+            count = sum(map(len, pages))
+            index = 0
+            column_args = copy(plan.args)
+            column_args.rotate = "0"
+            for number, columns in enumerate(pages, 1):
+                cut = len(columns) > 1
+                if len(pages) > 1:
+                    status.log("page %d of %d" % (number, len(pages)))
+                if cut:
+                    status.log("PDF page %d: reading left and right columns separately" % number)
+                page_texts = []
+                for column, picture in enumerate(columns):
+                    page_status = status if count == 1 else PageStatus(status, index, count)
+                    can_split = split and not cut
+                    args = column_args if cut else plan.args
+                    prompt = pipeline.choose_prompt(args, plan.model, can_split)
+                    if cut and not prompt_file and plan.model["kind"] == "vlm":
+                        prompt += pipeline.COLUMN_PROMPT[column] + pipeline.COLUMN_RULES
+                    content = pipeline.recognize(server, picture, args, plan.model, prompt=prompt, split=can_split,
+                                                 status=page_status, note=status.log, keep=keep, devices=spec.devices)
+                    page_texts.append(content.strip("\n"))
+                    index += 1
+                texts.append(join_columns(page_texts) if cut else page_texts[0])
             text = join_pages(texts, split)
         finally:
             self.llm.release()
@@ -313,7 +351,12 @@ class ScoreRunner:
         if len(scores) != 1 or scores[0].suffix.lower() != ".mxl":
             raise RuntimeError("Audiveris did not produce a single compressed MusicXML score")
         status.report(98, "write")
-        return scores[0].read_bytes()
+        data = scores[0].read_bytes()
+        if picture.suffix.lower() == ".pdf":
+            data, bpm = scoretempo.recover(picture, data)
+            if bpm is not None:
+                status.log("initial quarter-note tempo restored from PDF text: %d bpm" % bpm)
+        return data
 
     def public(self) -> Dict:
         try:

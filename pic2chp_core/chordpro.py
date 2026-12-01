@@ -25,6 +25,9 @@ _INLINE = re.compile(r"\[([^\]\n]*)\]")
 _DIRECTIVE = re.compile(r"^\s*\{([^}:]*)(?::\s*(.*?))?\s*\}\s*$")
 _FENCE = re.compile(r"^\s*```[\w-]*\s*$")
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
+_PREFIX_ACCIDENTAL = re.compile(r"^([#♯b♭])([A-Ha-h])(.*)$")
+_MINOR_THEN_SHARP = re.compile(r"^([A-Ha-h])m([#♯])(?=\d|/|$)")
+_SEPARATE_SUFFIX = re.compile(r"^(?:sus[24]?|add\d{1,2}|maj[79]|dim7)$")
 _LABEL = re.compile(
     r"^\s*(?:(?P<num>\d{1,2})\s*[.)]|(?P<word>verse|vers|versszak|chorus|refr(?:[eé]n)?|ref|bridge|"
     r"híd|intro|outro|pre-?chorus|átvezetés|coda|tag|ending|interlude)\b\.?\s*(?P<n>\d{0,2})\s*[:.]?)\s*$",
@@ -35,13 +38,34 @@ def is_chord(token: str) -> bool:
     return bool(CHORD.match(token))
 
 
+def tidy_chord(name: str) -> str:
+    """Place the accidental on the root when the print puts it before the root or after m."""
+    fixed = _PREFIX_ACCIDENTAL.sub(r"\2\1\3", name)
+    fixed = _MINOR_THEN_SHARP.sub(r"\1\2m", fixed)
+    return fixed if fixed == name or is_chord(fixed) else name
+
+
+def row_tokens(line: str) -> List[Tuple[str, int]]:
+    """Read chord spellings with their original columns, including a detached superscript."""
+    found: List[Tuple[str, int]] = []
+    for match in re.finditer(r"\S+", line):
+        value = tidy_chord(match.group(0))
+        if found and _SEPARATE_SUFFIX.fullmatch(value):
+            previous, column = found[-1]
+            if is_chord(previous) and is_chord(previous + value):
+                found[-1] = (previous + value, column)
+                continue
+        found.append((value, match.start()))
+    return found
+
+
 def chord_tokens(line: str) -> Optional[List[Tuple[str, int]]]:
     """Tokens and columns of a pure chord line, or None when the line is lyrics."""
-    found = [(m.group(0), m.start()) for m in re.finditer(r"\S+", line)]
+    found = row_tokens(line)
     if not found:
         return None
     chords = [(t, c) for t, c in found if is_chord(t)]
-    fillers = [t for t, _ in found if not is_chord(t) and _FILLER.match(t)]
+    fillers = [t for t, _ in found if _FILLER.match(t)]
     if not chords or len(chords) + len(fillers) != len(found):
         return None
     # One-letter words are ambiguous ("A", "a", "E" are Hungarian words too): a line is
@@ -120,7 +144,7 @@ def normalize(text: str) -> str:
     lines: List[str] = []
     for raw in text.split("\n"):
         line = raw.rstrip()
-        line = _INLINE.sub(lambda m: "[" + re.sub(r"\s+", "", m.group(1)) + "]", line)
+        line = _INLINE.sub(lambda m: "[" + tidy_chord(re.sub(r"\s+", "", m.group(1))) + "]", line)
         line = line.replace("[]", "")
         directive = _DIRECTIVE.match(line)
         if directive:
@@ -144,6 +168,7 @@ def normalize(text: str) -> str:
     # blank line, label or song.
     out: List[str] = []
     open_section: Optional[str] = None
+    section_start = 0
 
     def close() -> None:
         nonlocal open_section
@@ -166,10 +191,13 @@ def normalize(text: str) -> str:
                 out.append("")
             open_section = _section(label)
             out.append("{start_of_%s: %s}" % (open_section, label.rstrip(":")))
+            section_start = len(out)
             continue
         if directive and directive.group(1).strip() in ("new_song", "title"):
             close()
         if not line.strip():
+            if open_section and len(out) == section_start:
+                continue
             close()
         out.append(line)
     close()

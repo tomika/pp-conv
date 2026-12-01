@@ -91,11 +91,11 @@ def choose_rotation(img: "Image.Image", notes: List[str], tessdata: Optional[str
     return best
 
 
-def prepare(src: Path, *, rotate: str = "auto", max_side: int = 1792, min_side: int = 1100,
-            tessdata: Optional[str] = None, lang: Optional[str] = None) -> Prepared:
-    """``rotate``: "auto" or clockwise degrees ("0", "90", "180", "270")."""
-    img = Image.open(src)
-    img = ImageOps.exif_transpose(img)
+def upright(src: Path, *, rotate: str = "auto", tessdata: Optional[str] = None,
+            lang: Optional[str] = None) -> Prepared:
+    """Load a page and apply its orientation at the original resolution."""
+    with Image.open(src) as original:
+        img = ImageOps.exif_transpose(original)
     if img.mode in ("RGBA", "LA", "P"):
         rgba = img.convert("RGBA")
         base = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
@@ -112,6 +112,13 @@ def prepare(src: Path, *, rotate: str = "auto", max_side: int = 1792, min_side: 
         result.image = result.image.rotate(-result.rotation, expand=True)
         result.notes.append(f"rotated {result.rotation} degrees clockwise")
 
+    return result
+
+
+def prepare(src: Path, *, rotate: str = "auto", max_side: int = 1792, min_side: int = 1100,
+            tessdata: Optional[str] = None, lang: Optional[str] = None) -> Prepared:
+    """``rotate``: "auto" or clockwise degrees ("0", "90", "180", "270")."""
+    result = upright(src, rotate=rotate, tessdata=tessdata, lang=lang)
     width, height = result.image.size
     long_side = max(width, height)
     scale = 1.0

@@ -142,3 +142,85 @@ def render(pdf: Path, out_dir: Path, dpi: int, first: int = 1, last: Optional[in
             raise PdfError("page %d could not be rendered" % page.number)
         rendered.append(target.with_suffix(".png"))
     return rendered
+
+
+def chord_columns(page: Path, *, rotate: str = "0", lang: Optional[str] = None,
+                  note: Optional[Callable[[str], None]] = None) -> List[Path]:
+    """Split an upright, two-column song sheet while keeping its full-width heading."""
+    import numpy as np
+    from PIL import Image
+    from pic2chp_core import prepare
+
+    prepared = prepare.upright(page, rotate=rotate, lang=lang)
+    image = prepared.image
+    probe = image.convert("L")
+    probe.thumbnail((1200, 1200))
+    ink = np.asarray(probe) < 160
+    height, width = ink.shape
+    # Look for the whitespace separating the heading from the body, above the first
+    # lines in both columns. Limit the search to the upper third to skip verse gaps.
+    body = ink.sum(axis=1) >= max(2, width // 150)
+    blank = np.flatnonzero(np.diff(np.r_[False, ~body, False]))
+    gaps = [(end - start, (start + end) // 2) for start, end in zip(blank[::2], blank[1::2])
+            if 0.06 * height <= start and 0.13 * height <= end <= 0.32 * height
+            and end - start >= 0.012 * height]
+    top = max(gaps)[1] if gaps else 0
+    footer_gaps = [(end - start, (start + end) // 2) for start, end in zip(blank[::2], blank[1::2])
+                   if 0.70 * height <= start and 0.91 * height <= end <= 0.97 * height
+                   and end - start >= 0.025 * height]
+    # Use the middle of the body for the gutter. A logo or a short music excerpt near
+    # the bottom must not determine where the two lyric columns are separated.
+    start, end = round(0.44 * width), round(0.57 * width)
+    gutter = ink[top:round(0.68 * height), start:end].sum(axis=0)
+    if not gutter.size:
+        return [page]
+    candidates = np.flatnonzero(gutter == gutter.min()) + start
+    split = int(min(candidates, key=lambda x: abs(x - width / 2)))
+    if gutter.min() > 0.012 * height or any(
+        not side.any() for side in (ink[top:round(0.68 * height), :split],
+                                    ink[top:round(0.68 * height), split:])
+    ):
+        return [page]
+
+    cut_x = round(split * image.width / width)
+    cut_y = round(top * image.height / height)
+    padding = max(10, image.width // 80)
+    footer_y = image.height
+    if footer_gaps:
+        candidate = round(max(footer_gaps)[1] * image.height / height)
+        gap = image.crop((0, candidate - 1, image.width, candidate + 1)).convert("L")
+        if gap.getextrema()[0] >= 235:
+            footer_y = candidate
+
+    def trim(region):
+        bounds = region.convert("L").point(lambda value: 255 if value < 235 else 0).getbbox()
+        return region.crop(bounds) if bounds else None
+
+    # Keep detached bottom blocks as they can hold either page furniture or a stanza.
+    outputs = []
+    for i, (left, right) in enumerate(((0, cut_x), (cut_x, image.width))):
+        body = trim(image.crop((left, cut_y, right, footer_y)))
+        if body is None:
+            return [page]
+        footer = trim(image.crop((left, footer_y, right, image.height))) if footer_y < image.height else None
+        heading = image.crop((0, 0, image.width, cut_y)) if i == 0 and cut_y else None
+        if heading:
+            heading.thumbnail((body.width, cut_y), Image.LANCZOS)
+        body_top = heading.height + padding if heading else padding
+        output_width = max(body.width, footer.width if footer else 0) + 2 * padding
+        footer_top = body_top + body.height + padding
+        output_height = footer_top + (footer.height + padding if footer else 0)
+        output = Image.new("RGB", (output_width, output_height), "white")
+        if heading:
+            output.paste(heading, (padding, 0))
+        output.paste(body, (padding, body_top))
+        if footer:
+            output.paste(footer, (output_width - padding - footer.width, footer_top))
+        outputs.append(output)
+    paths = [page.with_name(f"{page.stem}-col-{i + 1}{page.suffix}") for i in range(len(outputs))]
+    for path, output in zip(paths, outputs):
+        output.save(path)
+    if note:
+        for line in prepared.notes:
+            note(line)
+    return paths

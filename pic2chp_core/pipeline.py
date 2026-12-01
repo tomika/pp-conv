@@ -23,6 +23,15 @@ SPLIT_PROMPT = ("\nThe caller wants one file per song. Read the page from top to
                 "On a ruled sheet only a divider spanning most of the page separates songs. "
                 "Keep verses together across a blank line or an underlined lyric. "
                 "Omit the page's top and bottom borders.")
+COLUMN_PROMPT = (
+    "\nThis contains the song title, credits and its left column. Copy that column from top to bottom.",
+    "\nThis is the right column of the same song, with no song title. Copy every section from top "
+    "to bottom, including the first chord-only section if present. Write all section headings as "
+    "{comment: label}.",
+)
+COLUMN_RULES = (" Skip printed staff notation, page numbers, footers and logos. "
+                "Copy chord rows only where the picture shows them. "
+                "Leave an empty line after each chord-only passage. Do not output a song separator.")
 
 
 def resolve_model(args, device: str, models: Dict) -> Dict:

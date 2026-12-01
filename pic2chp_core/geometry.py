@@ -481,19 +481,18 @@ def bracket(name: str) -> str:
 
 
 _CHORDISH = re.compile(r"^[A-Ha-h#b♯♭/0-9msuadigjo+°()\-]+$")
-_SHARP_FIRST = re.compile(r"^([#♯b♭])([A-Ha-h])(.*)$")
 
 
 def row_chords(line: str, lone_ok: bool = False) -> Optional[List[Tuple[str, int]]]:
     """Like chordpro.chord_tokens but forgiving, for rows the model wrote: tokens such as
     "DAE" (chords written without a gap) or "#Fm" pass when the rest of the row is chords,
     and a lone "a"/"A"/"E" counts when the caller knows a lyric row follows."""
-    found = [(m.group(0), m.start()) for m in re.finditer(r"\S+", line)]
-    if not found:
-        return None
     strict = chordpro.chord_tokens(line)
     if strict is not None:
         return strict
+    found = chordpro.row_tokens(line)
+    if not found:
+        return None
     if len(found) == 1:
         return found if lone_ok and chordpro.is_chord(found[0][0]) else None
     good = sum(1 for token, _ in found if chordpro.is_chord(token) or _RUN_TOGETHER.match(token))
@@ -501,11 +500,6 @@ def row_chords(line: str, lone_ok: bool = False) -> Optional[List[Tuple[str, int
     if chordish and good >= 0.6 * len(found):
         return found
     return None
-
-
-def tidy_chord(name: str) -> str:
-    match = _SHARP_FIRST.match(name)  # "#Fm" as written on some sheets -> "F#m"
-    return match.group(2) + match.group(1) + match.group(3) if match else name
 
 
 def spread_evenly(lyric: str, names: Sequence[str]) -> str:
@@ -724,7 +718,7 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                                     "text": r.text} for r in rows]})
 
     def names_of(k: int) -> List[str]:
-        return [tidy_chord(name) for name, _ in row_chords(lines[k], lone_ok=True)]
+        return [name for name, _ in row_chords(lines[k], lone_ok=True)]
 
     out: List[str] = []
     undecided: List[Tuple[int, str, str]] = []
@@ -785,7 +779,7 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                     factor = max(1.0, min(4.0, 72.0 / max(1, strip.height)))
                     if factor > 1.05:
                         strip = strip.resize((round(strip.width * factor), round(strip.height * factor)))
-                    again = [tidy_chord(t) for t in reread(strip).replace(",", " ").split()]
+                    again = [name for name, _ in chordpro.row_tokens(reread(strip).replace(",", " "))]
                     note["reread"] = again
                     if len(again) == seen and all(_CHORDISH.match(t) for t in again):
                         names = again

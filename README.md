@@ -43,11 +43,17 @@ positions only approximately. A PDF song sheet is rendered with Poppler and read
 PDF) at that picture's own resolution when it is lower, so it is never enlarged. A song going
 on over a page break stays one song, and with `chords-split` a page that begins with a title
 begins a new one.
+For a PDF with one song in two columns, select **PDF song sheet layout → Two columns**
+in the advanced picture options (`pdf_layout: "two-columns"`). The service reads the heading
+and left column first, then appends the right column. The page rotation is applied before
+the split. The default reads each page as a whole.
 
 **Sheet music** ([pic2mxl_core](pic2mxl_core)). Audiveris does the optical music recognition
 and exports compressed MusicXML; screenshots whose staff lines are only a few pixels apart are
 enlarged first, because Audiveris needs about 10 pixels between staff lines. A PDF is rendered
-at 400 DPI. PraiseProjector's own MusicXML importer turns the result into ABC notation.
+at 400 DPI. When the MusicXML has no tempo and the initial quarter-note tempo can be read
+from the PDF's text, the service restores it. PraiseProjector's own MusicXML importer
+turns the result into ABC notation.
 
 **Automatic detection** ([detect.py](ppconv/detect.py), a fraction of a second, no model).
 Staff notation is recognised by its staves: five thin, equally spaced lines with larger gaps
@@ -56,8 +62,9 @@ turned as well. A picture with staves goes to Audiveris (`.mxl`), any other to t
 model, which reads it the way `chords-split` does: one song gives a `.chp`, several give a
 ZIP. A PDF is judged by its first three pages, rendered with Poppler at 200 DPI (a page that
 is one picture at most at its own resolution): staves on one of them make it sheet music
-(Audiveris reads the PDF itself), otherwise it is a song sheet; a PDF that Poppler cannot
-render goes to Audiveris. The job tells what was decided: `route` (`score` or `chords-auto`),
+(Audiveris reads the PDF itself), otherwise it is a song sheet. A short music excerpt below a
+substantial body of lyrics stays on the song sheet route. A PDF that Poppler cannot render
+goes to Audiveris. The job tells what was decided: `route` (`score` or `chords-auto`),
 `detected` (kind, number of staves, line spacing, reason) and the result's name and media
 type. Ruled paper, chord diagrams and lyric text are not taken for staves; when
 the guess is wrong, ask for the operation explicitly.

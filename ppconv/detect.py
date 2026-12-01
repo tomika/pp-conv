@@ -135,7 +135,27 @@ def find_staves(dark) -> List[Tuple[float, float, float]]:
     return staves
 
 
-def classify_image(image) -> Verdict:
+def _music_appendix(dark, staves: List[Tuple[float, float, float]]) -> bool:
+    """A chord sheet can have a short printed music example below its lyrics."""
+    import numpy as np
+
+    if not 1 <= len(staves) <= 3 or min(top for _, _, top in staves) < 0.65 * dark.shape[0]:
+        return False
+    # A title and credits alone do not form the body of a chord sheet. Look for many
+    # separate rows of ink above the notation, starting below the header area.
+    height, width = dark.shape
+    before = dark[round(0.16 * height):round(min(top for _, _, top in staves) - 0.03 * height)]
+    # A low-resolution score can have earlier staves that were too faint for the
+    # five-line detector. Long horizontal marks above the excerpt veto this override.
+    middle = before[:round(0.44 * height), round(0.42 * width):round(0.58 * width)]
+    if (middle.mean(axis=1) > 0.75).sum() >= 3:
+        return False
+    has_text = before.sum(axis=1) > 0.025 * width
+    edges = np.flatnonzero(np.diff(np.r_[False, has_text, False]))
+    return sum(end - start >= 0.003 * height for start, end in zip(edges[::2], edges[1::2])) >= 8
+
+
+def classify_image(image, *, pdf_page: bool = False) -> Verdict:
     """The verdict for a Pillow image (any mode)."""
     from PIL import Image, ImageOps
     from pic2mxl_core import prepare
@@ -154,6 +174,8 @@ def classify_image(image) -> Verdict:
     turned, staves = best
     widths = sorted((round(s[0], 2) for s in staves), reverse=True)
     interline = sorted(s[1] for s in staves)[len(staves) // 2] / scale if staves else None
+    if pdf_page and not turned and _music_appendix(dark, staves):
+        return Verdict("chords", len(staves), interline, reason="lyrics above a short music excerpt", widths=widths)
     if len(staves) >= 2 or (staves and widths[0] >= WIDE_STAFF):
         reason = "sheet music: %d staff%s (line spacing %.0f px)%s" % (
             len(staves), "" if len(staves) == 1 else "s", interline, ", the picture lies on its side" if turned else "")
@@ -184,7 +206,7 @@ def classify_pdf(path: Path) -> Verdict:
             for number, page in enumerate(pages, 1):
                 with Image.open(page) as image:
                     image.load()
-                    verdict = classify_image(image)
+                    verdict = classify_image(image, pdf_page=True)
                 verdict.reason = "PDF page %d: %s" % (number, verdict.reason)
                 if verdict.kind == "score":
                     return verdict

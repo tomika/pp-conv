@@ -518,6 +518,8 @@ def spread_evenly(lyric: str, names: Sequence[str]) -> str:
 
 _SPELL_DICTS = {"hun": "hu_HU", "eng": "en_US", "deu": "de_DE"}
 _LETTERS = re.compile(r"[^\W\d_]+")
+_PREVIOUS_SYLLABLE = re.compile(r"[^\W\d_][ \t]*[-‐–\u00ad][ \t]*$")
+_NEXT_SYLLABLE = re.compile(r"[ \t]*[-‐–\u00ad][ \t]*[^\W\d_]")
 
 
 def misspelled(words: Sequence[str], lang: Optional[str] = None) -> Optional[set]:
@@ -570,6 +572,9 @@ def spell_fix(lyrics: Dict[int, str], rows: Dict[int, Optional[Row]], lang: Opti
                 for (start, end, word), other in zip(mine[i1:i2], theirs[j1:j2]):
                     if word != other and len(word) >= 3 and len(other) >= 3 \
                             and _distance(word.lower(), other.lower()) <= 2:
+                        # The dictionary can judge a whole word, not a printed syllable.
+                        if _PREVIOUS_SYLLABLE.search(lyric, 0, start) or _NEXT_SYLLABLE.match(lyric, end):
+                            continue
                         pairs.append((k, start, end, word, other))
     if not pairs:
         return {}

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from pic2chp_core import chordpro, geometry, llm, pipeline, sections
+from pic2chp_core import chordpro, geometry, llm, lyrics, pipeline, sections
 from pic2mxl_core import engine as mxl_engine
 
 from . import detect, pdfpages, scoretempo
@@ -293,9 +293,12 @@ class ChordsRunner:
                     index += 1
                 texts.append(join_columns(page_texts) if cut else page_texts[0])
             text = join_pages(texts, split)
-            if plan.model["kind"] == "vlm" and not prompt_file:
+            classify_with_model = plan.model["kind"] == "vlm" and not prompt_file
+            if classify_with_model:
                 text = sections.classify(text, server, check=status.check, note=status.log)
-            text = chordpro.normalize(text)
+            text = lyrics.join_syllables(chordpro.normalize(text), plan.args.lang,
+                                         keep_words=plan.args.no_spell, server=server if classify_with_model else None,
+                                         check=status.check, note=status.log)
         finally:
             self.llm.release()
         status.report(98, "write")

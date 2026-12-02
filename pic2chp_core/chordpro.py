@@ -11,7 +11,7 @@ Songs on one page are separated by ``{new_song}`` lines.
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Tuple
+from typing import List, NamedTuple, Optional, Tuple
 
 # Chord names as they appear on Hungarian/German/English sheets: H and B roots, lowercase
 # minor roots ("a"), -is/-es suffixes, slash basses, "Asus", "Em7", "F#m/E", "Hsus7".
@@ -22,6 +22,7 @@ CHORD = re.compile(rf"^{_ROOT}{_QUALITY}{_EXT}(?:/{_ROOT}[0-9]*)?$")
 # Things that may stand on a chord line besides chords.
 _FILLER = re.compile(r"^(?:,|:?\|+:?|%|-|–|x[0-9]+|[0-9]+x|\(?[0-9]+x\)?|N\.?C\.?|\.{2,}|…)$", re.I)
 _INLINE = re.compile(r"\[([^\]\n]*)\]")
+_ELLIPSIS = re.compile(r"(?:\.{3}|…)\s*$")
 _DIRECTIVE = re.compile(r"^\s*\{([^}:]*)(?::\s*(.*?))?\s*\}\s*$")
 _FENCE = re.compile(r"^\s*```[\w-]*\s*$")
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
@@ -34,7 +35,7 @@ _GRID_TOKEN = re.compile(r":?\|+:?|,|[^\s,|:]+|:")
 # Fixed-prompt OCR engines only return plain text. Keep their existing label fallback.
 _LABEL = re.compile(
     r"^\s*(?:\d{1,2}\s*[.)]|(?:verse|vers|versszak|chorus|refr(?:[eé]n)?|ref|bridge|"
-    r"híd|intro|outro|pre-?chorus|átvezetés|coda|tag|ending|interlude)\b\.?\s*\d{0,2}\s*[:.]?)\s*$",
+    r"híd|intro|outro|pre-?chorus|átvezetés|coda|tag|ending|interlude|instrumental)\b\.?\s*\d{0,2}\s*[:.]?)\s*$",
     re.I)
 _ENV_ALIASES = {prefix + short: long_prefix + kind
                 for prefix, long_prefix in (("so", "start_of_"), ("eo", "end_of_"))
@@ -101,18 +102,29 @@ def merge_overlay(chord_line: str, lyric: str) -> str:
 
 def grid_row(line: str, *, labeled: bool = False) -> Optional[str]:
     """Unbracket an instrumental row, keeping the printed bars and repeats."""
-    if _INLINE.search(line) and any(not _FILLER.fullmatch(t) for t in _INLINE.sub(" ", line).split()):
+    if _INLINE.search(line) and any(not _FILLER.fullmatch(t) and not (labeled and t in ("/", "I"))
+                                    for t in _INLINE.sub(" ", line).split()):
         return None
     plain = _INLINE.sub(lambda m: " " + m[1] + " ", line)
-    tokens = row_tokens(plain)
-    chord_names = [t.strip("()") if not is_chord(t) else t for t, _ in tokens]
+    tokens = [t for t, _ in row_tokens(plain)]
+    if labeled:
+        # OCR sometimes runs two adjacent grid chords together (A6B6).
+        separated = []
+        for token in tokens:
+            parts = re.split(r"(?<=\d)(?=[A-H])", token)
+            separated.extend(parts if all(is_chord(p) for p in parts) else [token])
+        tokens = separated
+    chord_names = [t.strip("()") if not is_chord(t) else t for t in tokens]
+    if labeled:
+        chord_names = [name.removesuffix(".") for name in chord_names]
     if not any(is_chord(t) for t in chord_names):
         return None
-    if not all(is_chord(name) or _FILLER.fullmatch(t) for (t, _), name in zip(tokens, chord_names)):
+    if not all(is_chord(name) or _FILLER.fullmatch(t) or (labeled and t in ("/", "I"))
+               for t, name in zip(tokens, chord_names)):
         return None
-    if len(tokens) == 1 and tokens[0][0] in ("A", "a", "E", "e") and not (labeled or "[" in line):
+    if len(tokens) == 1 and tokens[0] in ("A", "a", "E", "e") and not (labeled or "[" in line):
         return None
-    return " ".join(t for t, _ in tokens).replace(" ,", ",")
+    return " ".join(tokens).replace(" ,", ",")
 
 
 def overlay_to_chordpro(text: str) -> str:
@@ -219,6 +231,116 @@ def limit_repeated_tail(text: str) -> str:
     return "\n".join(lines[:start + 4])
 
 
+def _lyric_words(line):
+    return re.findall(r"[^\W_]+", _INLINE.sub("", line).casefold())
+
+
+class _SungPassage(NamedTuple):
+    label: str
+    lyrics: list
+    chorded: list
+    opening_is_abbreviated: bool
+
+    @classmethod
+    def read(cls, label, rows):
+        content = [row for row in rows if row.strip()]
+        # Keep the positions of any printed chords when comparing a full repeat.
+        return cls(label, [_lyric_words(row) for row in content],
+                   [re.findall(r"\[[^\]]+\]|\w+", row) if _INLINE.search(row) else [] for row in content],
+                   bool(content and _ELLIPSIS.search(_INLINE.sub("", content[0]))))
+
+    def repeated_in(self, other):
+        return (self.lyrics == other.lyrics and
+                all(not row or row == earlier for row, earlier in zip(other.chorded, self.chorded)))
+
+
+class _SongSections:
+    """Resolve references only against passages already printed in this song."""
+
+    def __init__(self):
+        self.grids = {}
+        self.sung = []
+
+    def _unique_target(self, targets, sung):
+        if len(targets) != 1:
+            return None
+        label, = targets
+        key = label.casefold()
+        if sum(passage.label.casefold() == key for passage in sung) + (key in self.grids) == 1:
+            return label
+        return None
+
+    def cue(self, line, pending=None):
+        sung = [*self.sung, pending] if pending else self.sung
+        plain = _INLINE.sub("", line).strip()
+        if _ELLIPSIS.search(plain):
+            words = _lyric_words(plain)
+            targets = {p.label for p in sung if words and not p.opening_is_abbreviated
+                       and p.lyrics[0][:len(words)] == words}
+        else:
+            if _INLINE.search(line):
+                return None
+            name = re.sub(r"^(?:repeat|ismételd|ismétlés)\s*[:\-]?\s+|"
+                          r"\s*\((?:repeat|ism\.?|ismétlés)\)$", "", plain, flags=re.I)
+            targets = {p.label for p in sung if p.label.casefold() == name.casefold()}
+            if name.casefold() in self.grids:
+                targets.add(self.grids[name.casefold()])
+        return self._unique_target(targets, sung)
+
+    def written_repeat(self, rows, label, pending=None):
+        current = _SungPassage.read(label, rows)
+        candidates = [*self.sung, pending] if pending else self.sung
+        targets = {p.label for p in candidates if (not label or label.casefold() == p.label.casefold())
+                   and p.repeated_in(current)}
+        return self._unique_target(targets, candidates)
+
+    def render(self, kind, label, rows):
+        tag = ": " + label if label else ""
+        start, end = "{start_of_%s%s}" % (kind, tag), "{end_of_%s}" % kind
+        if kind == "grid" and label:
+            self.grids[label.casefold()] = label
+        if kind not in ("verse", "chorus", "bridge"):
+            return [start, *rows, end]
+
+        target = self.written_repeat(rows, label)
+        if target:
+            return ["{comment:%s}" % target]
+
+        result = []
+        passage = []
+        name = label or (kind.title() if kind != "verse" else "")
+
+        def emit_passage():
+            while passage and not passage[-1].strip():
+                passage.pop()
+            if passage:
+                result.extend([start, *passage, end])
+                if name:
+                    self.sung.append(_SungPassage.read(name, passage))
+                passage.clear()
+
+        # Blank lines may separate an unheaded written-out repeat from a
+        # stanza, or just be paragraph breaks inside one named section.
+        for paragraph in "\n".join(rows).split("\n\n"):
+            lines = paragraph.splitlines()
+            pending = _SungPassage.read(name, passage) if passage and name else None
+            heading = "" if passage else label
+            target = self.written_repeat(lines, heading, pending)
+            if not target and len(lines) == 1:
+                cue = self.cue(lines[0], pending)
+                if cue and (not heading or heading.casefold() == cue.casefold()):
+                    target = cue
+            if target:
+                emit_passage()
+                result.append("{comment:%s}" % target)
+                continue
+            if passage:
+                passage.append("")
+            passage.extend(lines)
+        emit_passage()
+        return result
+
+
 def normalize(text: str) -> str:
     """Assign sections once the complete song is in reading order."""
     out: List[str] = []
@@ -228,41 +350,55 @@ def normalize(text: str) -> str:
     named = False
     active_kind = ""
     pending_heading = False
+    known = _SongSections()
 
     def flush(*, boundary: bool = False) -> None:
         nonlocal pending_heading
         while body and not body[-1].strip():
             body.pop()
         if body:
-            tag = ": " + label if label else ""
-            out.extend(["{start_of_%s%s}" % (active_kind, tag), *body, "{end_of_%s}" % active_kind])
+            out.extend(known.render(active_kind, label, body))
             body.clear()
             pending_heading = False
         elif boundary and pending_heading and label:
             # A printed cue can stand alone (a reference to an earlier passage).
-            out.append("{comment: %s}" % label)
+            target = known.cue(label)
+            out.append("{comment:%s}" % target if target else "{comment: %s}" % label)
             pending_heading = False
 
-    for line in clean(text).splitlines():
+    lines = clean(text).splitlines()
+    for i, line in enumerate(lines):
         directive = _DIRECTIVE.fullmatch(line)
         name, value = (directive[1], directive[2] or "") if directive else ("", "")
-        if name == "section" or name.startswith("start_of_"):
-            flush(boundary=True)
-            section = name.removeprefix("start_of_") if name.startswith("start_of_") else "verse"
-            label, named, pending_heading = value, True, True
-            continue
-        if name.startswith("end_of_"):
-            flush(boundary=True)
-            section, label, named = "verse", "", False
-            continue
-        if section in ("abc", "tab"):
+        if section in ("abc", "tab") and name != "section" and not name.startswith(("start_of_", "end_of_")):
             active_kind = section
             body.append(line)
             continue
         if name:
             flush(boundary=True)
+        if name in ("section", "comment", "start_of_verse", "start_of_chorus", "start_of_bridge"):
+            grid_label = known.grids.get(value.casefold())
+            if grid_label or value.casefold() == "instrumental":
+                following = next((lines[j] for j in range(i + 1, len(lines)) if lines[j].strip()), "")
+                if grid_row(following, labeled=True):
+                    name, value = "start_of_grid", grid_label or value
+        if name == "comment":
+            target = known.cue(value)
+            if target:
+                out.append("{comment:%s}" % target)
+                section, label, named = "verse", "", False
+                continue
+        if name == "section" or name.startswith("start_of_"):
+            section = name.removeprefix("start_of_") if name.startswith("start_of_") else "verse"
+            label, named, pending_heading = value, True, True
+            continue
+        if name.startswith("end_of_"):
+            section, label, named = "verse", "", False
+            continue
+        if name:
             out.append(line)
             if name in ("new_song", "title"):
+                known = _SongSections()
                 section, label, named = "verse", "", False
             continue
         if not line.strip():

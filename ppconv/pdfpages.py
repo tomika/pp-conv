@@ -144,8 +144,27 @@ def render(pdf: Path, out_dir: Path, dpi: int, first: int = 1, last: Optional[in
     return rendered
 
 
-def chord_columns(page: Path, *, rotate: str = "0", lang: Optional[str] = None,
-                  note: Optional[Callable[[str], None]] = None) -> List[Path]:
+Crop = Tuple[float, float, float, float]  # left, top, width, height as fractions of the rendered page
+
+
+def column_text(pdf: Path, number: int, crop: Crop) -> str:
+    """Selectable text in precisely the body crop sent to the vision model."""
+    try:
+        page = _run([PDFINFO] + _range(number, number) + [str(pdf)])
+        if not re.search(r"^Page\s+\d+ rot:\s+0\s*$", page, re.MULTILINE):
+            return ""
+        width, height = parse_page_sizes(page)[number]
+        x, y, w, h = crop
+        return _run(["pdftotext"] + _range(number, number) + ["-layout", "-x", str(round(x * width)),
+                    "-y", str(round(y * height)), "-W", str(round(w * width)), "-H", str(round(h * height)),
+                    str(pdf), "-"]).strip()
+    except (PdfError, KeyError):
+        return ""
+
+
+def chord_columns(page: Path, *, rotate: str = "0", lang: Optional[str] = None, auto: bool = False,
+                  note: Optional[Callable[[str], None]] = None,
+                  regions: Optional[Dict[Path, Crop]] = None) -> List[Path]:
     """Split an upright, two-column song sheet while keeping its full-width heading."""
     import numpy as np
     from PIL import Image
@@ -165,6 +184,13 @@ def chord_columns(page: Path, *, rotate: str = "0", lang: Optional[str] = None,
             if 0.06 * height <= start and 0.13 * height <= end <= 0.32 * height
             and end - start >= 0.012 * height]
     top = max(gaps)[1] if gaps else 0
+    if not top:
+        # A compact heading can end higher than the usual title/credits band.
+        # Keep a title spanning the gutter on the first image in its entirety.
+        early = [(end - start, (start + end) // 2) for start, end in zip(blank[::2], blank[1::2])
+                 if 0.06 * height <= start < end <= 0.16 * height and end - start >= 0.009 * height
+                 and ink[:start, round(.48 * width):round(.52 * width)].any()]
+        top = max(early)[1] if early else 0
     footer_gaps = [(end - start, (start + end) // 2) for start, end in zip(blank[::2], blank[1::2])
                    if 0.70 * height <= start and 0.91 * height <= end <= 0.97 * height
                    and end - start >= 0.025 * height]
@@ -176,6 +202,14 @@ def chord_columns(page: Path, *, rotate: str = "0", lang: Optional[str] = None,
         return [page]
     candidates = np.flatnonzero(gutter == gutter.min()) + start
     split = int(min(candidates, key=lambda x: abs(x - width / 2)))
+    if auto:
+        margin = max(2, round(.012 * width))
+        central = ink[top:round(.77 * height), split - margin:split + margin]
+        sides = (ink[top:round(.77 * height), :split], ink[top:round(.77 * height), split:])
+        if (not top or not ink[:top, split - margin:split + margin].any()
+                or central.any(axis=1).mean() > .025
+                or any((side.sum(axis=1) > .018 * width).mean() < .15 for side in sides)):
+            return [page]
     if gutter.min() > 0.012 * height or any(
         not side.any() for side in (ink[top:round(0.68 * height), :split],
                                     ink[top:round(0.68 * height), split:])
@@ -220,6 +254,9 @@ def chord_columns(page: Path, *, rotate: str = "0", lang: Optional[str] = None,
     paths = [page.with_name(f"{page.stem}-col-{i + 1}{page.suffix}") for i in range(len(outputs))]
     for path, output in zip(paths, outputs):
         output.save(path)
+    if regions is not None and not prepared.rotation:
+        x, y = cut_x / image.width, cut_y / image.height
+        regions.update({paths[0]: (0, y, x, 1 - y), paths[1]: (x, y, 1 - x, 1 - y)})
     if note:
         for line in prepared.notes:
             note(line)

@@ -20,7 +20,9 @@ Output a JSON array. Each element is an object {"bbox_2d": [x1, y1, x2, y2], "ty
 - "chord": ONE chord symbol (D, Hm, F#m, G/H, Asus, Em7, a ...). Every chord symbol is its own element with its own tight box, also when several chords stand next to each other and also when it is a single letter. Never merge chords, never skip one.
 - "lyric": one whole line of lyrics, from its first to its last letter, as one element with the box of the whole line.
 - "title": the title of the song.
-- "label": a section label next to a block (Verse 2, Chorus, Refr., 1.).
+- "verse", "chorus", "bridge", or "grid": the printed section heading. Choose its role from the passage, in any language. A grid is an instrumental passage. Keep the printed label verbatim.
+- "grid_row": one whole instrumental row, with the printed chord names, bars and repeat marks. Use this instead of individual chord boxes in instrumental passages.
+- "comment": credits and performance notes.
 - "rule": a horizontal line that separates two songs (text is "").
 
 Copy the text exactly as written, letter by letter, in its own language (often Hungarian: keep á é í ó ö ő ú ü ű). Do not translate, do not correct, do not add anything that is not in the picture. Copy chord names exactly (Hungarian sheets use H and B; lowercase letters such as a are minor chords).
@@ -158,7 +160,8 @@ def place(text: str, chords: List[Box], line: Box, snap: bool = True) -> str:
 def boxes_to_chordpro(boxes: List[Box], snap: bool = True) -> str:
     lyrics = sorted((b for b in boxes if b.kind == "lyric" and b.text), key=lambda b: b.cy)
     chords = [b for b in boxes if b.kind == "chord" and b.text]
-    others = [b for b in boxes if b.kind in ("title", "label", "rule")]
+    others = [b for b in boxes if b.kind in ("title", "label", "comment", "rule", "verse", "chorus", "bridge",
+                                            "grid", "grid_row")]
     heights = sorted(b.height for b in lyrics + chords) or [1.0]
     line_height = heights[len(heights) // 2]
 
@@ -196,8 +199,12 @@ def boxes_to_chordpro(boxes: List[Box], snap: bool = True) -> str:
     for box in others:
         if box.kind == "title":
             rows.append((box.cy - line_height * 0.5, "{title: %s}" % box.text))
-        elif box.kind == "label":
+        elif box.kind in ("label", "comment"):
             rows.append((box.cy - line_height * 1.2, "{comment: %s}" % box.text))
+        elif box.kind == "grid_row":
+            rows.append((box.cy, box.text))
+        elif box.kind != "rule":
+            rows.append((box.cy - line_height * 1.2, "{start_of_%s: %s}" % (box.kind, box.text)))
         else:
             rows.append((box.cy, "{new_song}"))
     rows.sort(key=lambda row: row[0])

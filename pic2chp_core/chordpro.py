@@ -20,18 +20,25 @@ _QUALITY = r"(?:maj|min|mol|moll|dur|dim|aug|sus|add|m|M|\+|-|°|ø|o)?"
 _EXT = r"(?:[0-9]{1,2}|[#b♯♭+\-][0-9]{1,2}|sus[0-9]?|add[0-9]{1,2}|maj[0-9]?|dim[0-9]?|aug|[()])*"
 CHORD = re.compile(rf"^{_ROOT}{_QUALITY}{_EXT}(?:/{_ROOT}[0-9]*)?$")
 # Things that may stand on a chord line besides chords.
-_FILLER = re.compile(r"^(?:\||\|\||:\||\|:|%|-|–|x[0-9]+|[0-9]+x|\(?[0-9]+x\)?|N\.?C\.?|\.{2,}|…)$", re.I)
+_FILLER = re.compile(r"^(?:,|:?\|+:?|%|-|–|x[0-9]+|[0-9]+x|\(?[0-9]+x\)?|N\.?C\.?|\.{2,}|…)$", re.I)
 _INLINE = re.compile(r"\[([^\]\n]*)\]")
 _DIRECTIVE = re.compile(r"^\s*\{([^}:]*)(?::\s*(.*?))?\s*\}\s*$")
 _FENCE = re.compile(r"^\s*```[\w-]*\s*$")
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
 _PREFIX_ACCIDENTAL = re.compile(r"^([#♯b♭])([A-Ha-h])(.*)$")
 _MINOR_THEN_SHARP = re.compile(r"^([A-Ha-h])m([#♯])(?=\d|/|$)")
-_SEPARATE_SUFFIX = re.compile(r"^(?:sus[24]?|add\d{1,2}|maj[79]|dim7)$")
+_SEPARATE_SUFFIX = re.compile(r"^(?:m\d{0,2}|sus[24]?|add\d{1,2}|maj[79]|dim7)$")
+_HUNGARIAN_ACCIDENTAL = re.compile(r"(^|/)([A-Ha-h])(isz|esz|(?<=[AEae])sz?(?!us))")
+_SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+_GRID_TOKEN = re.compile(r":?\|+:?|,|[^\s,|:]+|:")
+# Fixed-prompt OCR engines only return plain text. Keep their existing label fallback.
 _LABEL = re.compile(
-    r"^\s*(?:(?P<num>\d{1,2})\s*[.)]|(?P<word>verse|vers|versszak|chorus|refr(?:[eé]n)?|ref|bridge|"
-    r"híd|intro|outro|pre-?chorus|átvezetés|coda|tag|ending|interlude)\b\.?\s*(?P<n>\d{0,2})\s*[:.]?)\s*$",
+    r"^\s*(?:\d{1,2}\s*[.)]|(?:verse|vers|versszak|chorus|refr(?:[eé]n)?|ref|bridge|"
+    r"híd|intro|outro|pre-?chorus|átvezetés|coda|tag|ending|interlude)\b\.?\s*\d{0,2}\s*[:.]?)\s*$",
     re.I)
+_ENV_ALIASES = {prefix + short: long_prefix + kind
+                for prefix, long_prefix in (("so", "start_of_"), ("eo", "end_of_"))
+                for short, kind in zip("vcbgt", ("verse", "chorus", "bridge", "grid", "tab"))}
 
 
 def is_chord(token: str) -> bool:
@@ -40,15 +47,16 @@ def is_chord(token: str) -> bool:
 
 def tidy_chord(name: str) -> str:
     """Place the accidental on the root when the print puts it before the root or after m."""
-    fixed = _PREFIX_ACCIDENTAL.sub(r"\2\1\3", name)
+    fixed = _PREFIX_ACCIDENTAL.sub(r"\2\1\3", name.translate(_SUPERSCRIPTS))
     fixed = _MINOR_THEN_SHARP.sub(r"\1\2m", fixed)
+    fixed = _HUNGARIAN_ACCIDENTAL.sub(lambda m: m[1] + m[2] + ("#" if m[3] == "isz" else "b"), fixed)
     return fixed if fixed == name or is_chord(fixed) else name
 
 
 def row_tokens(line: str) -> List[Tuple[str, int]]:
     """Read chord spellings with their original columns, including a detached superscript."""
     found: List[Tuple[str, int]] = []
-    for match in re.finditer(r"\S+", line):
+    for match in _GRID_TOKEN.finditer(line):
         value = tidy_chord(match.group(0))
         if found and _SEPARATE_SUFFIX.fullmatch(value):
             previous, column = found[-1]
@@ -91,6 +99,22 @@ def merge_overlay(chord_line: str, lyric: str) -> str:
     return out
 
 
+def grid_row(line: str, *, labeled: bool = False) -> Optional[str]:
+    """Unbracket an instrumental row, keeping the printed bars and repeats."""
+    if _INLINE.search(line) and any(not _FILLER.fullmatch(t) for t in _INLINE.sub(" ", line).split()):
+        return None
+    plain = _INLINE.sub(lambda m: " " + m[1] + " ", line)
+    tokens = row_tokens(plain)
+    chord_names = [t.strip("()") if not is_chord(t) else t for t, _ in tokens]
+    if not any(is_chord(t) for t in chord_names):
+        return None
+    if not all(is_chord(name) or _FILLER.fullmatch(t) for (t, _), name in zip(tokens, chord_names)):
+        return None
+    if len(tokens) == 1 and tokens[0][0] in ("A", "a", "E", "e") and not (labeled or "[" in line):
+        return None
+    return " ".join(t for t, _ in tokens).replace(" ,", ",")
+
+
 def overlay_to_chordpro(text: str) -> str:
     lines = text.replace("\t", "    ").split("\n")
     out: List[str] = []
@@ -107,7 +131,7 @@ def overlay_to_chordpro(text: str) -> str:
                 out.append(merge_overlay(line[indent:], nxt[indent:]))
                 i += 1
             else:
-                out.append(" ".join(f"[{name}]" for name, _ in chord_tokens(line)))
+                out.append(instrumental_line(line))
         else:
             out.append(line.strip())
         i += 1
@@ -127,11 +151,20 @@ def strip_wrapping(text: str) -> str:
         lines = lines[fences[0] + 1:fences[-1]]
     elif len(fences) == 1:
         lines = lines[:fences[0]] + lines[fences[0] + 1:]
-    return "\n".join(lines).strip("\n")
+    text = "\n".join(lines).strip("\n")
+    # A model occasionally puts an entire instrumental passage or a long credit
+    # inside one multiline directive. ChordPro directives occupy one line.
+    def unwrap(match: re.Match) -> str:
+        first, *rest = match[2].splitlines()
+        if all(grid_row(row, labeled=True) for row in rest):
+            return "{%s: %s}\n%s" % (match[1], first.strip(), "\n".join(rest))
+        return "{%s: %s}" % (match[1], " ".join(line.strip() for line in (first, *rest)))
+
+    return re.sub(r"(?m)^\{(comment|section|title):[ \t]*([^{}\n]+(?:\n[^{}\n]+)+)\}[ \t]*$", unwrap, text)
 
 
 def _section(label: str) -> str:
-    low = label.lower()
+    low = re.sub(r"^\d+[.)]\s*", "", label.lower())
     if re.match(r"(refr|ref\b|chorus)", low):
         return "chorus"
     if re.match(r"(bridge|híd|átvezet)", low):
@@ -139,8 +172,27 @@ def _section(label: str) -> str:
     return "verse"
 
 
-def normalize(text: str) -> str:
-    """Tidy ChordPro: chord brackets, section blocks, blank lines, loop guard."""
+def legacy_headings(text: str) -> str:
+    """Translate headings for a plain OCR model or an older custom prompt."""
+    out = []
+    for line in text.splitlines():
+        directive = _DIRECTIVE.fullmatch(line)
+        candidate = line.strip()
+        if directive and directive[1].lower() in ("comment", "c"):
+            candidate = (directive[2] or "").strip()
+        if _LABEL.fullmatch(candidate):
+            line = "{start_of_%s: %s}" % (_section(candidate), candidate.rstrip(":"))
+        out.append(line)
+    return "\n".join(out)
+
+
+def instrumental_line(line: str) -> str:
+    """Keep punctuation in standalone rows when converting an overlay to inline chords."""
+    return " ".join(f"[{t}]" if is_chord(t) else t for t, _ in row_tokens(line))
+
+
+def clean(text: str) -> str:
+    """Clean one recognizer answer before joining columns and pages."""
     lines: List[str] = []
     for raw in text.split("\n"):
         line = raw.rstrip()
@@ -151,60 +203,90 @@ def normalize(text: str) -> str:
             name = directive.group(1).strip().lower()
             value = (directive.group(2) or "").strip()
             name = {"t": "title", "st": "subtitle", "c": "comment", "ns": "new_song"}.get(name, name)
+            name = _ENV_ALIASES.get(name, name)
             line = "{%s: %s}" % (name, value) if value else "{%s}" % name
         lines.append(line)
 
-    # A model stuck in a loop repeats one line: cut after the 4th identical line in a row.
-    cut: List[str] = []
-    run = 0
-    for line in lines:
-        run = run + 1 if cut and line.strip() and line == cut[-1] else 0
-        if run >= 4:
-            break
-        cut.append(line)
-    lines = cut
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") + "\n"
 
-    # {comment: Verse 2} / bare "Refr." labels -> {start_of_...} blocks ending at the next
-    # blank line, label or song.
+
+def limit_repeated_tail(text: str) -> str:
+    """Limit a repeated tail when generation ran into its token limit."""
+    lines = text.rstrip().splitlines()
+    start = len(lines) - 1
+    while start > 0 and lines[start - 1] == lines[-1]:
+        start -= 1
+    return "\n".join(lines[:start + 4])
+
+
+def normalize(text: str) -> str:
+    """Assign sections once the complete song is in reading order."""
     out: List[str] = []
-    open_section: Optional[str] = None
-    section_start = 0
+    body: List[str] = []
+    section = "verse"
+    label = ""
+    named = False
+    active_kind = ""
+    pending_heading = False
 
-    def close() -> None:
-        nonlocal open_section
-        if open_section:
-            while out and not out[-1].strip():
-                out.pop()
-            out.append("{end_of_%s}" % open_section)
-            open_section = None
+    def flush(*, boundary: bool = False) -> None:
+        nonlocal pending_heading
+        while body and not body[-1].strip():
+            body.pop()
+        if body:
+            tag = ": " + label if label else ""
+            out.extend(["{start_of_%s%s}" % (active_kind, tag), *body, "{end_of_%s}" % active_kind])
+            body.clear()
+            pending_heading = False
+        elif boundary and pending_heading and label:
+            # A printed cue can stand alone (a reference to an earlier passage).
+            out.append("{comment: %s}" % label)
+            pending_heading = False
 
-    for line in lines:
-        directive = _DIRECTIVE.match(line)
-        label = None
-        if directive and directive.group(1).strip() == "comment" and _LABEL.match(directive.group(2) or ""):
-            label = directive.group(2).strip()
-        elif not directive and not _INLINE.search(line) and _LABEL.match(line):
-            label = line.strip()
-        if label is not None:
-            close()
-            if out and out[-1].strip():
-                out.append("")
-            open_section = _section(label)
-            out.append("{start_of_%s: %s}" % (open_section, label.rstrip(":")))
-            section_start = len(out)
+    for line in clean(text).splitlines():
+        directive = _DIRECTIVE.fullmatch(line)
+        name, value = (directive[1], directive[2] or "") if directive else ("", "")
+        if name == "section" or name.startswith("start_of_"):
+            flush(boundary=True)
+            section = name.removeprefix("start_of_") if name.startswith("start_of_") else "verse"
+            label, named, pending_heading = value, True, True
             continue
-        if directive and directive.group(1).strip() in ("new_song", "title"):
-            close()
+        if name.startswith("end_of_"):
+            flush(boundary=True)
+            section, label, named = "verse", "", False
+            continue
+        if section in ("abc", "tab"):
+            active_kind = section
+            body.append(line)
+            continue
+        if name:
+            flush(boundary=True)
+            out.append(line)
+            if name in ("new_song", "title"):
+                section, label, named = "verse", "", False
+            continue
         if not line.strip():
-            if open_section and len(out) == section_start:
-                continue
-            close()
-        out.append(line)
-    close()
-
-    text = "\n".join(out)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip("\n")
-    return text + "\n"
+            if named and body:
+                body.append("")
+            elif not named:
+                flush()
+            continue
+        grid = grid_row(line, labeled=section == "grid")
+        if section == "grid" and grid is None:
+            # A printed intro is frequently followed by lyrics without a new heading.
+            # Only unbracket an unknown symbol when there is no sung text beside it.
+            if not any(c.isalpha() for c in _INLINE.sub("", line)):
+                grid = _INLINE.sub(r"\1", line)
+            else:
+                flush(boundary=True)
+                section, label, named = "verse", "", False
+        kind = "grid" if grid else section
+        if kind != active_kind:
+            flush()
+        active_kind = kind
+        body.append(grid or line)
+    flush(boundary=True)
+    return "\n".join(out) + "\n"
 
 
 def guess_title(text: str) -> str:
@@ -235,7 +317,7 @@ def to_chordpro(answer: str, mode: str = "auto") -> str:
         mode = "overlay" if chord_lines > bracketed else "chordpro"
     if mode == "overlay":
         text = overlay_to_chordpro(text)
-    return normalize(text)
+    return clean(text)
 
 
 def split_songs(text: str) -> List[str]:

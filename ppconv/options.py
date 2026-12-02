@@ -98,7 +98,7 @@ def _chord_options() -> List[Option]:
                             advanced=spec.advanced, check=TEXT_CHECKS.get(spec.id), when=spec.when))
     found += [
         Option("pdf_layout", "choice", "PDF song sheet layout", "Read a two-column song from left to right",
-               "Picture", CHORD_OPERATIONS, default="page", values=("page", "two-columns"), advanced=True),
+               "Picture", CHORD_OPERATIONS, default="auto", values=("auto", "page", "two-columns"), advanced=True),
         Option("prompt", "text", "Prompt", "Replaces the built-in prompt", "Model", CHORD_OPERATIONS,
                advanced=True, multiline=True, max_length=20000),
         Option("server_args", "text", "Server arguments", "Extra llama-server arguments", "Hardware",

@@ -207,19 +207,24 @@ class Server:
                 progress("still loading/downloading the model (%ds)" % (last_note - start))
             time.sleep(0.5)
 
-    def chat(self, image_png: bytes, prompt: str, *, system: Optional[str] = None,
+    def chat(self, image_png: Optional[bytes], prompt: str, *, system: Optional[str] = None, schema=None,
              max_tokens: int = 4096, temperature: float = 0.0, timeout: float = 1800.0,
              progress=None) -> Dict:
-        url = "data:image/png;base64," + base64.b64encode(image_png).decode("ascii")
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": [
-            {"type": "image_url", "image_url": {"url": url}},
-            {"type": "text", "text": prompt},
-        ]})
+        if image_png is None:
+            messages.append({"role": "user", "content": prompt})
+        else:
+            url = "data:image/png;base64," + base64.b64encode(image_png).decode("ascii")
+            messages.append({"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": url}},
+                {"type": "text", "text": prompt},
+            ]})
         payload = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
                    "cache_prompt": False}
+        if schema:
+            payload["response_format"] = {"type": "json_schema", "json_schema": {"name": "sections", "schema": schema}}
         if progress:
             payload.update(stream=True, return_progress=True, timings_per_token=True,
                            stream_options={"include_usage": True})

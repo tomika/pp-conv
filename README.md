@@ -43,10 +43,14 @@ positions only approximately. A PDF song sheet is rendered with Poppler and read
 PDF) at that picture's own resolution when it is lower, so it is never enlarged. A song going
 on over a page break stays one song, and with `chords-split` a page that begins with a title
 begins a new one.
-For a PDF with one song in two columns, select **PDF song sheet layout → Two columns**
-in the advanced picture options (`pdf_layout: "two-columns"`). The service reads the heading
-and left column first, then appends the right column. The page rotation is applied before
-the split. The default reads each page as a whole.
+The default PDF layout detects two columns under a shared heading and reads the left column
+first. When the PDF has selectable text in a column, the model also receives that text
+to check its reading of the picture. Use **PDF song sheet layout** to force whole-page reading or select **Two columns**
+for less distinct layouts. Section labels carry across paragraph, column and page breaks.
+Instrumental passages use ChordPro grid blocks with unbracketed chords.
+With a vision-language model, the transcriber marks printed headings and the same model
+classifies them using the following lines. This second pass can choose a section type or
+a comment. The service keeps the transcribed lyrics and chords and writes the block boundaries.
 
 **Sheet music** ([pic2mxl_core](pic2mxl_core)). Audiveris does the optical music recognition
 and exports compressed MusicXML; screenshots whose staff lines are only a few pixels apart are

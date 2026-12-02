@@ -26,8 +26,8 @@ SPLIT_PROMPT = ("\nThe caller wants one file per song. Read the page from top to
 COLUMN_PROMPT = (
     "\nThis contains the song title, credits and its left column. Copy that column from top to bottom.",
     "\nThis is the right column of the same song, with no song title. Copy every section from top "
-    "to bottom, including the first chord-only section if present. Write all section headings as "
-    "{comment: label}.",
+    "to bottom, including the first chord-only section if present. Unlabeled opening lines "
+    "continue the preceding column.",
 )
 COLUMN_RULES = (" Skip printed staff notation, page numbers, footers and logos. "
                 "Copy chord rows only where the picture shows them. "
@@ -106,8 +106,11 @@ def recognize(server: "llm.Server", src: Path, args, model: Dict, *, prompt: str
             "size": list(prepared.image.size)}, indent=1), encoding="utf-8")
     if reply["finish"] == "length":
         note("warning: the answer hit --max-tokens and is cut off")
+        reply["text"] = chordpro.limit_repeated_tail(reply["text"])
     if model["kind"] == "ocr":
         reply["text"] = chordpro.guess_title(chordpro.strip_wrapping(reply["text"]))
+    if model["kind"] == "ocr" or args.prompt_file:
+        reply["text"] = chordpro.legacy_headings(reply["text"])
     mode = answer_mode(args, model)
     if mode == "hybrid":
         trace = [] if keep else None
@@ -127,7 +130,7 @@ def recognize(server: "llm.Server", src: Path, args, model: Dict, *, prompt: str
         if keep:
             (keep / (src.stem + ".measure.json")).write_text(
                 json.dumps(trace, ensure_ascii=False, indent=1), encoding="utf-8")
-        text = chordpro.normalize(text)
+        text = chordpro.clean(text)
         note("chord rows: %d measured in the picture, %d by the model's columns, %d guessed, "
              "%d dropped (not in the picture), %d read again" % (measured["measured"],
              measured["by_columns"], measured["guessed"], measured["dropped"], measured["reread"]))
@@ -135,7 +138,7 @@ def recognize(server: "llm.Server", src: Path, args, model: Dict, *, prompt: str
         found = layout.parse_boxes(reply["text"])
         if not found:
             raise ValueError("the model returned no usable boxes")
-        text = chordpro.normalize(layout.boxes_to_chordpro(found))
+        text = chordpro.clean(layout.boxes_to_chordpro(found))
     else:
         text = chordpro.to_chordpro(reply["text"], mode)
     usage = reply["usage"]

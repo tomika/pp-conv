@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from pic2chp_core import chordpro, geometry, llm, pipeline
+from pic2chp_core import chordpro, geometry, llm, pipeline, sections
 from pic2mxl_core import engine as mxl_engine
 
 from . import detect, pdfpages, scoretempo
@@ -137,7 +137,7 @@ def join_columns(texts: List[str]) -> str:
         lines = ["" if SONG_BREAK_LINE.match(line) else line for line in content.split("\n")]
         if index:
             lines = [TITLE_LINE.sub(r"{comment: \1}", line) for line in lines]
-        columns.append(chordpro.normalize("\n".join(lines)).strip("\n"))
+        columns.append("\n".join(lines).strip("\n"))
     return "\n\n".join(column for column in columns if column)
 
 
@@ -222,14 +222,17 @@ class ChordsRunner:
             prompt_file = job.folder / "prompt.txt"
             prompt_file.write_text(job.options["prompt"], encoding="utf-8")
         keep = job.work_dir if job.options.get("keep") else None
+        regions = {}
         try:
             if job.input_path.suffix.lower() == ".pdf":
                 pages = []
                 for picture in pdf_pages(job, status):
                     status.check()
-                    if job.options.get("pdf_layout") == "two-columns":
+                    layout = job.options.get("pdf_layout", "auto")
+                    if layout in ("auto", "two-columns"):
                         pages.append(pdfpages.chord_columns(picture, rotate=job.options.get("rotate") or "auto",
-                                                           lang=job.options.get("lang"), note=status.log))
+                                                           lang=job.options.get("lang"), auto=layout == "auto",
+                                                           note=status.log, regions=regions))
                     else:
                         pages.append([picture])
             else:
@@ -278,12 +281,21 @@ class ChordsRunner:
                     prompt = pipeline.choose_prompt(args, plan.model, can_split)
                     if cut and not prompt_file and plan.model["kind"] == "vlm":
                         prompt += pipeline.COLUMN_PROMPT[column] + pipeline.COLUMN_RULES
+                        if picture in regions:
+                            native = pdfpages.column_text(job.input_path, number, regions[picture])
+                            if native and len(native) <= min(3500, plan.args.ctx // 2):
+                                prompt += ("\nThe PDF contains this text in the pictured column. Use it to "
+                                           "check for missing lines and spelling. Follow the picture for "
+                                           "headings, chord positions, and musical symbols. Extracted text:\n" + native)
                     content = pipeline.recognize(server, picture, args, plan.model, prompt=prompt, split=can_split,
                                                  status=page_status, note=status.log, keep=keep, devices=spec.devices)
                     page_texts.append(content.strip("\n"))
                     index += 1
                 texts.append(join_columns(page_texts) if cut else page_texts[0])
             text = join_pages(texts, split)
+            if plan.model["kind"] == "vlm" and not prompt_file:
+                text = sections.classify(text, server, check=status.check, note=status.log)
+            text = chordpro.normalize(text)
         finally:
             self.llm.release()
         status.report(98, "write")

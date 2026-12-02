@@ -13,6 +13,7 @@ Needs numpy and Pillow (both are in the image).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -185,6 +186,21 @@ def classify_image(image, *, pdf_page: bool = False) -> Verdict:
     return Verdict("chords", len(staves), interline, turned, reason, widths)
 
 
+def _printed_chord_pairs(text: str) -> bool:
+    """Look for repeated chord-over-lyric pairs in a PDF with a few short staves."""
+    from pic2chp_core import chordpro
+
+    # Poppler can put a superscript chord suffix on the next extracted line.
+    text = re.sub(r"(?<=[A-H#b])\r?\n(?=(?:m|m?\d{1,2}|maj\d{1,2})(?:\s|$))", "", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    pairs = multiple = 0
+    for chords, lyric in zip(lines, lines[1:]):
+        if chordpro.grid_row(chords, labeled=True) and len(re.findall(r"\b[^\W\d_]{3,}\b", lyric)) >= 3:
+            pairs += 1
+            multiple += len(chords.split()) >= 2
+    return pairs >= 6 and multiple >= 2
+
+
 def classify_pdf(path: Path) -> Verdict:
     """A PDF is sheet music when one of its first pages has staves; it is rendered for that.
 
@@ -207,6 +223,16 @@ def classify_pdf(path: Path) -> Verdict:
                 with Image.open(page) as image:
                     image.load()
                     verdict = classify_image(image, pdf_page=True)
+                if (verdict.kind == "score" and not verdict.turned and verdict.staves <= 3
+                        and max(verdict.widths, default=1) < .75):
+                    try:
+                        text = pdfpages._run(["pdftotext", "-f", str(number), "-l", str(number),
+                                              "-raw", str(path), "-"])
+                    except pdfpages.PdfError:
+                        text = ""
+                    if _printed_chord_pairs(text):
+                        verdict.kind = "chords"
+                        verdict.reason = "printed chord and lyric rows around short music excerpts"
                 verdict.reason = "PDF page %d: %s" % (number, verdict.reason)
                 if verdict.kind == "score":
                     return verdict

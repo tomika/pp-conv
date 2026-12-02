@@ -720,6 +720,11 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
     def names_of(k: int) -> List[str]:
         return [name for name, _ in row_chords(lines[k], lone_ok=True)]
 
+    def standalone(k: int) -> str:
+        if chordpro.grid_row(lines[k], labeled=True):
+            return chordpro.instrumental_line(lines[k])
+        return " ".join(bracket(name) for name in names_of(k))
+
     out: List[str] = []
     undecided: List[Tuple[int, str, str]] = []
     previous_row: Optional[Row] = None
@@ -739,14 +744,14 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
             row = row_of_line.get(lyric_k) if lyric_k is not None else None
             if lyric_k is None:
                 for q in range(k, end + 1):
-                    out.append(" ".join(bracket(name) for name in names_of(q)))
+                    out.append(standalone(q))
                 k = end + 1
                 continue
             first = end  # printed sheets: only the last chord row belongs to the lyric row
             if row is None and all(len(names_of(q)) <= 3 for q in range(k, end + 1)):
                 first = k  # handwriting: chords at uneven heights come as several rows
             for q in range(k, first):
-                out.append(" ".join(bracket(name) for name in names_of(q)))
+                out.append(standalone(q))
             names = [name for q in range(first, end + 1) for name in names_of(q)]
             chord_line, lyric_line = lines[end], lines[lyric_k]
             lyric = lyric_line.strip()

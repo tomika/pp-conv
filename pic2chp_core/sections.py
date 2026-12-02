@@ -7,7 +7,8 @@ ROLES = ("verse", "chorus", "bridge", "grid", "comment", "composer")
 INSTRUCTIONS = """Classify each sheet entry in order. The label is printed text, followed by up to
 two sample lines of its passage. Choose one role per named entry. Use chorus for a refrain, bridge for
 a bridge, verse for a sung stanza or pre-chorus, grid for instrumental music without lyrics,
-and comment for subtitles, other credits or performance instructions. When a bare personal name
+and comment for subtitles, other credits or performance instructions.
+When a bare personal name or a comma-separated list of personal names
 is printed as a byline under the title, choose composer. A named performer, arranger, translator,
 publisher, event or group is a different credit and goes in a comment. Judge the label itself,
 using the image reader's annotation and the following lines as context. Read the label in its own

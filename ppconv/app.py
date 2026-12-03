@@ -42,8 +42,8 @@ class Service:
         self.llm = llm_host or LlmHost(self.models_dir, self.data_dir / "logs", self.changes,
                                        idle_minutes=lambda: self.settings.service("idleUnloadMinutes"))
         self.store.free_files = self.llm.free
-        self.chords = ChordsRunner(self.llm, self.store, self.devices, self.models_dir)
         self.score = ScoreRunner()
+        self.chords = ChordsRunner(self.llm, self.store, self.devices, self.models_dir, self.score)
         work = Path(work_dir) if work_dir else Path(tempfile.gettempdir()) / "pp-conv-jobs"
         self.jobs = JobManager(work, self.changes, OPERATIONS,
                                runners or {"detect": DetectRunner(), "llm": self.chords, "omr": self.score},

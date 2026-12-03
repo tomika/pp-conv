@@ -1,0 +1,10 @@
+{
+  "name": "pp-conv-musicxml",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@xmldom/xmldom": "0.8.15",
+    "abcjs": "6.6.2",
+    "fflate": "0.8.3"
+  }
+}

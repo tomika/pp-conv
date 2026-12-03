@@ -48,6 +48,11 @@ first. When the PDF has selectable text in a column, the model also receives tha
 to check its reading of the picture. Use **PDF song sheet layout** to force whole-page reading or select **Two columns**
 for less distinct layouts. Section labels carry across paragraph, column and page breaks.
 Instrumental passages use ChordPro grid blocks with unbracketed chords.
+On PDF song sheets, short staves stored as embedded pictures are cropped and read by
+Audiveris. The service uses PraiseProjector's MusicXML importer to add abcjs-compatible
+`{start_of_abc}` blocks at the corresponding places in the `.chp`. If an excerpt cannot
+be converted, the chord result is still available and the job log explains what happened.
+Recognition warnings for converted excerpts also appear in the job log.
 With a vision-language model, the transcriber marks printed headings and the same model
 classifies them using the following lines. This second pass can choose a section type or
 a comment. The service keeps the transcribed lyrics and chords and writes the block boundaries.

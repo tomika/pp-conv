@@ -21,6 +21,11 @@ ARG GRAFT_VULKAN
 COPY packaging/graft-vulkan.sh /graft-vulkan.sh
 RUN mkdir /graft && if [ "$GRAFT_VULKAN" = 1 ]; then sh /graft-vulkan.sh /graft; fi
 
+FROM node:22-bookworm-slim@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851 AS musicxml
+WORKDIR /musicxml
+COPY musicxml/package.json musicxml/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
 # Pinned downloads (packaging/deps.json, SHA-256 checked by fetch.py): Audiveris with its own
 # Java runtime, and the OCR data it reads titles, lyrics and chord names with.
 FROM ${BASE} AS downloads
@@ -47,11 +52,15 @@ RUN apt-get update \
       tesseract-ocr tesseract-ocr-osd $(for l in $LANGUAGES; do echo tesseract-ocr-$l; done) \
       hunspell $(for l in $LANGUAGES; do case $l in hun) echo hunspell-hu;; eng) echo hunspell-en-us;; \
         deu) echo hunspell-de-de;; esac; done) \
-      fontconfig fonts-dejavu-core poppler-utils \
+      fontconfig fonts-dejavu-core poppler-utils libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=vulkan-graft /graft/ /app/
 COPY --from=downloads /out/audiveris /opt/audiveris
 COPY --from=downloads /out/tessdata /opt/tessdata
+COPY --from=musicxml /usr/local/bin/node /usr/local/bin/node
+COPY --from=musicxml /usr/local/LICENSE /opt/pp-conv/musicxml/NODE-LICENSE
+COPY --from=musicxml /musicxml/node_modules /opt/pp-conv/musicxml/node_modules
+COPY musicxml /opt/pp-conv/musicxml
 COPY pic2chp_core /opt/pp-conv/pic2chp_core
 COPY pic2mxl_core /opt/pp-conv/pic2mxl_core
 COPY ppconv /opt/pp-conv/ppconv

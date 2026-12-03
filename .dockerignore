@@ -3,3 +3,5 @@
 .git
 data
 *.cmd
+node_modules
+**/node_modules

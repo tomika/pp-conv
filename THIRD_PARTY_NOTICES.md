@@ -1,9 +1,17 @@
 # Third-Party Notices
 
 pp-conv's own code is licensed under the PolyForm Noncommercial License 1.0.0 (see
-[LICENSE.md](LICENSE.md)). This repository contains no third-party code. The image that the
-Dockerfile builds contains the following third-party software, each under its own license;
-pp-conv runs them as separate programs or uses them as unmodified libraries.
+[LICENSE.md](LICENSE.md)). The image that the Dockerfile builds contains the following
+third-party software, each under its own license.
+
+## MusicXML to ABC
+
+- [PraiseProjector's MusicXML converter and xml2abc-js 122](musicxml/README.md) (LGPL).
+  The source and license are included under `musicxml/` and in the image.
+- Node.js (MIT and bundled component licenses), with its license file installed in
+  `/opt/pp-conv/musicxml/NODE-LICENSE`.
+- abcjs, fflate and @xmldom/xmldom (MIT), pinned by integrity in
+  `musicxml/package-lock.json`. The packages include their licenses.
 
 ## Downloaded by the image build (pinned by SHA-256 in packaging/deps.json)
 
@@ -27,7 +35,7 @@ pp-conv runs them as separate programs or uses them as unmodified libraries.
   in the image under `/usr/share/doc/*/copyright`. Among them:
   - Tesseract OCR (tesseract-ocr, with the hun, eng and osd data): Apache License 2.0
   - Hunspell and the Hungarian (magyarispell) and English dictionaries: MPL / GPL / LGPL
-  - Poppler utilities (poppler-utils: pdfinfo, pdfimages, pdftoppm): GNU General Public License v2 or
+  - Poppler utilities (poppler-utils: pdfinfo, pdfimages, pdftoppm, pdftohtml): GNU General Public License v2 or
     v3; run as separate programs
   - Pillow: MIT-CMU (HPND) License
   - NumPy: BSD 3-Clause License

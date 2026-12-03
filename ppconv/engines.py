@@ -3,18 +3,20 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
 import threading
 import time
 from copy import copy
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple, Union
+from xml.etree import ElementTree as ET
 
 from pic2chp_core import chordpro, geometry, llm, lyrics, metadata, pipeline, sections
 from pic2mxl_core import engine as mxl_engine
 
-from . import detect, pdfpages, scoretempo
+from . import detect, pdfpages, scoreexcerpts, scoretempo
 from . import options as opts
 from .jobs import Job, JobStatus, Operation, Result, Route
 from .llmhost import LlmHost, ServerSpec
@@ -27,6 +29,9 @@ CHORD_INPUTS = tuple(pipeline.IMAGE_SUFFIXES) + (".pdf",)  # a PDF is read page 
 SCORE_INPUTS = tuple(mxl_engine.IMAGE_SUFFIXES)
 CHORD_PDF_DPI = 300  # PDF song sheet pages are rendered at this resolution
 CHORD_PDF_PAGES = 12  # at most this many pages of a PDF are read as song sheets
+MIXED_CHORDS_END = 72
+EXCERPTS_START = 74
+WRITE_PROGRESS = 98
 CHP_TYPE = "text/plain; charset=utf-8"
 ZIP_TYPE = "application/zip"
 MXL_TYPE = "application/vnd.recordare.musicxml"
@@ -91,24 +96,26 @@ class DeviceCache:
                 "server": llm.find_server()}
 
 
-class PageStatus:
-    """One page of a multi-page PDF: its share of the reading's progress range (12-97)."""
+class ProgressSlice:
+    """A page, column or score excerpt's share of a job's progress range."""
 
-    LOW, HIGH = 12, 97
-
-    def __init__(self, status: JobStatus, index: int, count: int):
+    def __init__(self, status: JobStatus, index: int, count: int, *, start: int, end: int,
+                 input_start: int = 0, input_end: int = 100, stage_prefix: str = ""):
         self.status = status
         self.index = index
         self.count = count
+        self.start = start
+        self.end = end
+        self.input_start = input_start
+        self.input_end = input_end
+        self.stage_prefix = stage_prefix
         self.enabled = status.enabled
 
-    def _scaled(self, percent: int) -> int:
-        span = self.HIGH - self.LOW
-        within = max(0, min(span, int(percent) - self.LOW))
-        return self.LOW + (self.index * span + within) // self.count
-
     def report(self, percent: int, stage: str) -> None:
-        self.status.report(self._scaled(percent), stage)
+        span = self.input_end - self.input_start
+        within = max(0, min(span, int(percent) - self.input_start))
+        scaled = (self.index * span + within) * (self.end - self.start) // (self.count * span)
+        self.status.report(self.start + scaled, self.stage_prefix + stage)
 
     def inference(self, stage: str, completed: int, total: int) -> None:
         if total > 0:
@@ -125,6 +132,13 @@ class PageStatus:
 
     def cancelled(self) -> bool:
         return self.status.cancelled()
+
+
+class PageStatus(ProgressSlice):
+    """Scale the chord engine's 12-97 reading progress to a page or column."""
+
+    def __init__(self, status: JobStatus, index: int, count: int, *, end: int = 97):
+        super().__init__(status, index, count, start=12, end=end, input_start=12, input_end=97)
 
 
 TITLE_LINE = re.compile(r"^\s*\{(?:title|t):\s*(.*?)\s*\}\s*$", re.IGNORECASE | re.MULTILINE)
@@ -188,11 +202,13 @@ class ChordPlan:
 class ChordsRunner:
     """chords / chords-split: the vision model reads, the picture is measured (pic2chp)."""
 
-    def __init__(self, llm_host: LlmHost, store: ModelStore, devices: DeviceCache, models_dir: Path):
+    def __init__(self, llm_host: LlmHost, store: ModelStore, devices: DeviceCache, models_dir: Path,
+                 score: ScoreRunner):
         self.llm = llm_host
         self.store = store
         self.devices = devices
         self.models_dir = models_dir
+        self.score = score
 
     def plan(self, values: Mapping, operation: str, prompt_file: Optional[Path] = None,
              keep: Optional[Path] = None) -> ChordPlan:
@@ -224,20 +240,35 @@ class ChordsRunner:
             prompt_file.write_text(job.options["prompt"], encoding="utf-8")
         keep = job.work_dir if job.options.get("keep") else None
         regions = {}
+        scores_by_page = {}
         try:
             if job.input_path.suffix.lower() == ".pdf":
+                from PIL import Image
+
+                originals = pdf_pages(job, status)
                 pages = []
-                for picture in pdf_pages(job, status):
+                for number, picture in enumerate(originals, 1):
                     status.check()
                     layout = job.options.get("pdf_layout", "auto")
                     if layout in ("auto", "two-columns"):
-                        pages.append(pdfpages.chord_columns(picture, rotate=job.options.get("rotate") or "auto",
-                                                           lang=job.options.get("lang"), auto=layout == "auto",
-                                                           note=status.log, regions=regions))
+                        columns = pdfpages.chord_columns(picture, rotate=job.options.get("rotate") or "auto",
+                                                        lang=job.options.get("lang"), auto=layout == "auto",
+                                                        note=status.log, regions=regions)
                     else:
-                        pages.append([picture])
+                        columns = [picture]
+                    pages.append(columns)
+                    if len(columns) == 1 or all(column in regions for column in columns):
+                        status.report(3, "find-score-excerpts")
+                        try:
+                            with Image.open(picture) as image:
+                                scores = scoreexcerpts.find(job.input_path, number, image, job.work_dir / "excerpts")
+                            if scores:
+                                scores_by_page[picture] = scores
+                                status.log("PDF page %d: %d embedded staff excerpts" % (number, len(scores)))
+                        except (pdfpages.PdfError, OSError, ValueError, KeyError, ET.ParseError) as exc:
+                            status.log("warning: could not locate score excerpts on PDF page %d: %s" % (number, exc))
             else:
-                pages = [[job.input_path]]
+                originals, pages = [job.input_path], [[job.input_path]]
         except pdfpages.PdfError as exc:
             raise RuntimeError(str(exc)) from exc
         plan = self.plan(job.options, "chords-split" if split else "chords", prompt_file, keep)
@@ -268,15 +299,20 @@ class ChordsRunner:
             index = 0
             column_args = copy(plan.args)
             column_args.rotate = "0"
-            for number, columns in enumerate(pages, 1):
+            for number, (original, columns) in enumerate(zip(originals, pages), 1):
                 cut = len(columns) > 1
                 if len(pages) > 1:
                     status.log("page %d of %d" % (number, len(pages)))
                 if cut:
                     status.log("PDF page %d: reading left and right columns separately" % number)
+                page_scores = scores_by_page.get(original)
                 page_texts = []
                 for column, picture in enumerate(columns):
-                    page_status = status if count == 1 else PageStatus(status, index, count)
+                    page_status = status
+                    if scores_by_page:
+                        page_status = PageStatus(status, index, count, end=MIXED_CHORDS_END)
+                    elif count > 1:
+                        page_status = PageStatus(status, index, count)
                     can_split = split and not cut
                     args = column_args if cut else plan.args
                     prompt = pipeline.choose_prompt(args, plan.model, can_split)
@@ -290,10 +326,20 @@ class ChordsRunner:
                                            "headings, chord positions, and musical symbols. Extracted text:\n" + native)
                     content = pipeline.recognize(server, picture, args, plan.model, prompt=prompt, split=can_split,
                                                  status=page_status, note=status.log, keep=keep, devices=spec.devices)
+                    if page_scores:
+                        page_status.report(97, "place-score-excerpts")
+                        region = regions.get(picture, (0, 0, 1, 1))
+                        try:
+                            with Image.open(original) as image:
+                                content = scoreexcerpts.place(content, image, page_scores, region, args.lang, status.log)
+                        except (OSError, ValueError) as exc:
+                            status.log("warning: could not place score excerpts on PDF page %d: %s" % (number, exc))
                     page_texts.append(content.strip("\n"))
                     index += 1
                 texts.append(join_columns(page_texts) if cut else page_texts[0])
             text = join_pages(texts, split)
+            if scores_by_page:
+                status.report(73, "finalize-chords")
             classify_with_model = plan.model["kind"] == "vlm" and not prompt_file
             capitalize_titles = None
             if classify_with_model:
@@ -308,7 +354,10 @@ class ChordsRunner:
                                          check=status.check, note=status.log)
         finally:
             self.llm.release()
-        status.report(98, "write")
+        if scores_by_page:
+            excerpts = {score.picture.stem: score.picture for scores in scores_by_page.values() for score in scores}
+            text = self._embed_scores(text, excerpts, job.work_dir / "excerpts", status)
+        status.report(WRITE_PROGRESS, "write")
         if route != "chords-auto":
             return pipeline.conversion_bytes(text, route)
         songs = chordpro.split_songs(text)
@@ -316,6 +365,36 @@ class ChordsRunner:
             status.log("%d songs on the page: one .chp per song in a ZIP" % len(songs))
             return Result(pipeline.conversion_bytes(text, "chords-split"), ".zip", ZIP_TYPE)
         return Result(pipeline.conversion_bytes(text, "chords"), ".chp", CHP_TYPE)
+
+    def _embed_scores(self, text: str, excerpts: Mapping[str, Path], work: Path, status: JobStatus) -> str:
+        count = sum(match[1] in excerpts for match in scoreexcerpts.MARKER.finditer(text))
+        index = 0
+
+        def convert(match: re.Match) -> str:
+            nonlocal index
+            name = match[1]
+            if name not in excerpts:
+                return match[0]
+            excerpt_status = ProgressSlice(status, index, count, start=EXCERPTS_START, end=WRITE_PROGRESS,
+                                           stage_prefix="score-excerpts-")
+            index += 1
+            excerpt_status.report(0, "start")
+            status.log("reading score excerpt %d of %d: %s" % (index, count, name))
+            try:
+                mxl = self.score.recognize(excerpts[name], work / name, {}, excerpt_status)
+                excerpt_status.report(96, "abc")
+                abc, warnings = scoreexcerpts.to_abc(mxl)
+            except (mxl_engine.EngineError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                excerpt_status.report(100, "failed")
+                status.log("warning: %s could not be embedded: %s" % (name, exc))
+                return ""
+            for warning in warnings:
+                status.log("%s: %s" % (name, warning))
+            excerpt_status.report(100, "done")
+            status.log("%s: embedded as ABC" % name)
+            return "{start_of_abc}\n" + abc + "\n{end_of_abc}\n"
+
+        return scoreexcerpts.MARKER.sub(convert, text)
 
     def load(self, values: Mapping) -> Tuple[ServerSpec, threading.Thread]:
         """Load the model of these switches in the background without a job (installed models only)."""
@@ -349,6 +428,20 @@ class ScoreRunner:
             self._engine = mxl_engine.find_engine()
         return self._engine
 
+    def recognize(self, picture: Path, work: Path, values: Mapping, status: Union[JobStatus, ProgressSlice]) -> Path:
+        engine = self.engine()
+        tessdata = mxl_engine.tessdata_dir()
+        languages = (mxl_engine.parse_languages(values["omr_lang"]) if values.get("omr_lang")
+                     else mxl_engine.installed_languages(tessdata))
+        status.log("Audiveris %s, OCR languages: %s" % (engine.version, "+".join(languages) or "none"))
+
+        scores = mxl_engine.transcribe(picture, work, engine, tessdata, languages, status,
+                                       java_mem=values.get("java_mem"),
+                                       pdf_dpi=values.get("pdf_dpi") or 400, enlarge=not values.get("no_enlarge"))
+        if len(scores) != 1 or scores[0].suffix.lower() != ".mxl":
+            raise mxl_engine.EngineError("Audiveris did not produce a single compressed MusicXML score")
+        return scores[0]
+
     def __call__(self, job: Job, status: JobStatus) -> bytes:
         values = job.options
         status.report(3, "preparing")
@@ -360,20 +453,11 @@ class ScoreRunner:
             with Image.open(job.input_path) as image:
                 image.save(picture)
         try:
-            engine = self.engine()
-            tessdata = mxl_engine.tessdata_dir()
-            languages = (mxl_engine.parse_languages(values["omr_lang"]) if values.get("omr_lang")
-                         else mxl_engine.installed_languages(tessdata))
-            status.log("Audiveris %s, OCR languages: %s" % (engine.version, "+".join(languages) or "none"))
-            scores = mxl_engine.transcribe(picture, job.work_dir / "omr", engine, tessdata, languages, status,
-                                           java_mem=values.get("java_mem"), pdf_dpi=values.get("pdf_dpi") or 400,
-                                           enlarge=not values.get("no_enlarge"))
+            score = self.recognize(picture, job.work_dir / "omr", values, status)
         except mxl_engine.EngineError as exc:
             raise RuntimeError(str(exc)) from exc
-        if len(scores) != 1 or scores[0].suffix.lower() != ".mxl":
-            raise RuntimeError("Audiveris did not produce a single compressed MusicXML score")
-        status.report(98, "write")
-        data = scores[0].read_bytes()
+        status.report(WRITE_PROGRESS, "write")
+        data = score.read_bytes()
         if picture.suffix.lower() == ".pdf":
             data, bpm = scoretempo.recover(picture, data)
             if bpm is not None:

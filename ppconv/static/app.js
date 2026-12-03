@@ -16,6 +16,11 @@ const STAGE_LABELS = {
   queued: "waiting", starting: "starting", detect: "looking at the picture", plan: "planning", "download-model": "downloading the model",
   "load-model": "loading the model", "prepare-image": "preparing the picture", prompt: "reading the picture",
   generate: "writing the answer", "process-result": "processing", "align-chords": "placing the chords",
+  "find-score-excerpts": "looking for score excerpts", "place-score-excerpts": "placing score excerpts",
+  "finalize-chords": "finalising chord text", "score-excerpts-start": "preparing a score excerpt",
+  "score-excerpts-audiveris-export": "exporting the excerpt to MusicXML",
+  "score-excerpts-abc": "converting the excerpt to ABC", "score-excerpts-done": "score excerpt converted",
+  "score-excerpts-failed": "score excerpt skipped",
   write: "writing the result", preparing: "preparing", "audiveris-start": "starting Audiveris",
   "audiveris-export": "exporting MusicXML", done: "", cancelled: "",
 };
@@ -492,7 +497,8 @@ function updateJob(element, job) {
   const stateEl = $(".state", element);
   stateEl.className = "state " + job.state;
   stateEl.textContent = stateText;
-  let stage = STAGE_LABELS[job.stage] ?? job.stage;
+  let stage = STAGE_LABELS[job.stage] ??
+    (job.stage.startsWith("score-excerpts-audiveris-") ? "recognising a score excerpt" : job.stage);
   if (job.state === "queued" && job.position) stage = "#" + job.position + " in line";
   if (job.state === "running") stage = (stage ? stage + " · " : "") + job.percent + "%";
   $(".stage", element).textContent = stage;

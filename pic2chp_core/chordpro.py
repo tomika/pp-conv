@@ -344,7 +344,7 @@ class _SongSections:
         return result
 
 
-def normalize(text: str) -> str:
+def normalize(text: str, *, capitalize_titles=None) -> str:
     """Assign sections once the complete song is in reading order."""
     out: List[str] = []
     body: List[str] = []
@@ -355,6 +355,7 @@ def normalize(text: str) -> str:
     pending_heading = False
     known = _SongSections()
     rights_notices = {}
+    uppercase_titles = {}
 
     def flush(*, boundary: bool = False) -> None:
         nonlocal pending_heading
@@ -416,6 +417,8 @@ def normalize(text: str) -> str:
             formatted = metadata.normalize_case(name, value)
             if formatted != value:
                 line = "{%s: %s}" % (name, formatted)
+                if capitalize_titles is not None and name in metadata.TITLE_FIELDS:
+                    uppercase_titles[len(out)] = (name, formatted)
             out.append(line)
             if name in ("new_song", "title"):
                 known = _SongSections()
@@ -443,6 +446,11 @@ def normalize(text: str) -> str:
         active_kind = kind
         body.append(grid or line)
     flush(boundary=True)
+    if uppercase_titles:
+        titles = list(dict.fromkeys(value for _, value in uppercase_titles.values()))
+        corrected = capitalize_titles(titles)
+        for index, (name, title) in uppercase_titles.items():
+            out[index] = "{%s: %s}" % (name, corrected.get(title, title))
     return "\n".join(out) + "\n"
 
 

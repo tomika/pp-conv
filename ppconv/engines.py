@@ -7,10 +7,11 @@ import threading
 import time
 from copy import copy
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from pic2chp_core import chordpro, geometry, llm, lyrics, pipeline, sections
+from pic2chp_core import chordpro, geometry, llm, lyrics, metadata, pipeline, sections
 from pic2mxl_core import engine as mxl_engine
 
 from . import detect, pdfpages, scoretempo
@@ -294,11 +295,15 @@ class ChordsRunner:
                 texts.append(join_columns(page_texts) if cut else page_texts[0])
             text = join_pages(texts, split)
             classify_with_model = plan.model["kind"] == "vlm" and not prompt_file
+            capitalize_titles = None
             if classify_with_model:
                 text = sections.classify(text, server, check=status.check, note=status.log)
+                capitalize_titles = partial(metadata.capitalize_titles, server=server,
+                                            check=status.check, note=status.log)
             else:
                 text = sections.explicit_metadata(text, allow_plain=plan.model["kind"] == "ocr")
-            text = lyrics.join_syllables(chordpro.normalize(text), plan.args.lang,
+            text = chordpro.normalize(text, capitalize_titles=capitalize_titles)
+            text = lyrics.join_syllables(text, plan.args.lang,
                                          keep_words=plan.args.no_spell, server=server if classify_with_model else None,
                                          check=status.check, note=status.log)
         finally:

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional
 
-from . import chordpro
+from . import chordpro, metadata
 
 PROMPT = """\
 This picture is a song sheet: lines of lyrics with chord symbols written above them. Locate every piece of text and report it as JSON.
@@ -19,12 +19,13 @@ This picture is a song sheet: lines of lyrics with chord symbols written above t
 Output a JSON array. Each element is an object {"bbox_2d": [x1, y1, x2, y2], "type": T, "text": "..."} where T is one of:
 - "chord": ONE chord symbol (D, Hm, F#m, G/H, Asus, Em7, a ...). Every chord symbol is its own element with its own tight box, also when several chords stand next to each other and also when it is a single letter. Never merge chords, never skip one.
 - "lyric": one whole line of lyrics, from its first to its last letter, as one element with the box of the whole line.
-- "title": the title of the song.
+- Song metadata: """ + ", ".join(metadata.FIELDS) + """. Give each field its own box with only its value.
 - "verse", "chorus", "bridge", or "grid": the printed section heading. Choose its role from the passage, in any language. A grid is an instrumental passage. Keep the printed label verbatim.
 - "grid_row": one whole instrumental row, with the printed chord names, bars and repeat marks. Use this instead of individual chord boxes in instrumental passages.
-- "comment": credits and performance notes.
+- "comment": uncertain credits and performance notes.
 - "rule": a horizontal line that separates two songs (text is "").
 
+""" + metadata.GUIDE + """
 Copy the text exactly as written, letter by letter, in its own language (often Hungarian: keep á é í ó ö ő ú ü ű). Do not translate, do not correct, do not add anything that is not in the picture. Copy chord names exactly (Hungarian sheets use H and B; lowercase letters such as a are minor chords).
 List the elements from top to bottom. Ignore everything that is not part of a song. Answer with the JSON array only."""
 
@@ -160,7 +161,7 @@ def place(text: str, chords: List[Box], line: Box, snap: bool = True) -> str:
 def boxes_to_chordpro(boxes: List[Box], snap: bool = True) -> str:
     lyrics = sorted((b for b in boxes if b.kind == "lyric" and b.text), key=lambda b: b.cy)
     chords = [b for b in boxes if b.kind == "chord" and b.text]
-    others = [b for b in boxes if b.kind in ("title", "label", "comment", "rule", "verse", "chorus", "bridge",
+    others = [b for b in boxes if b.kind in (*metadata.FIELDS, "label", "comment", "rule", "verse", "chorus", "bridge",
                                             "grid", "grid_row")]
     heights = sorted(b.height for b in lyrics + chords) or [1.0]
     line_height = heights[len(heights) // 2]
@@ -197,8 +198,8 @@ def boxes_to_chordpro(boxes: List[Box], snap: bool = True) -> str:
             rows.append((sum(b.cy for b in group) / len(group), " ".join("[%s]" % b.text for b in group)))
         group = [chord] if chord is not None else []
     for box in others:
-        if box.kind == "title":
-            rows.append((box.cy - line_height * 0.5, "{title: %s}" % box.text))
+        if box.kind in metadata.FIELDS:
+            rows.append((box.cy - line_height * 0.5, "{%s: %s}" % (box.kind, box.text)))
         elif box.kind in ("label", "comment"):
             rows.append((box.cy - line_height * 1.2, "{comment: %s}" % box.text))
         elif box.kind == "grid_row":

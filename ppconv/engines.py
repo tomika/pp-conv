@@ -296,6 +296,8 @@ class ChordsRunner:
             classify_with_model = plan.model["kind"] == "vlm" and not prompt_file
             if classify_with_model:
                 text = sections.classify(text, server, check=status.check, note=status.log)
+            else:
+                text = sections.explicit_metadata(text, allow_plain=plan.model["kind"] == "ocr")
             text = lyrics.join_syllables(chordpro.normalize(text), plan.args.lang,
                                          keep_words=plan.args.no_spell, server=server if classify_with_model else None,
                                          check=status.check, note=status.log)

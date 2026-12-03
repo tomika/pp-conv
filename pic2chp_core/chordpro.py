@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from typing import List, NamedTuple, Optional, Tuple
 
+from . import metadata
+
 # Chord names as they appear on Hungarian/German/English sheets: H and B roots, lowercase
 # minor roots ("a"), -is/-es suffixes, slash basses, "Asus", "Em7", "F#m/E", "Hsus7".
 _ROOT = r"[A-Ha-h](?:#|b|♯|♭|is|es|s)?"
@@ -172,7 +174,8 @@ def strip_wrapping(text: str) -> str:
             return "{%s: %s}\n%s" % (match[1], first.strip(), "\n".join(rest))
         return "{%s: %s}" % (match[1], " ".join(line.strip() for line in (first, *rest)))
 
-    return re.sub(r"(?m)^\{(comment|section|title):[ \t]*([^{}\n]+(?:\n[^{}\n]+)+)\}[ \t]*$", unwrap, text)
+    fields = "|".join(("comment", "section", *metadata.FIELDS))
+    return re.sub(r"(?m)^\{(" + fields + r"):[ \t]*([^{}\n]+(?:\n[^{}\n]+)+)\}[ \t]*$", unwrap, text)
 
 
 def _section(label: str) -> str:
@@ -351,6 +354,7 @@ def normalize(text: str) -> str:
     active_kind = ""
     pending_heading = False
     known = _SongSections()
+    rights_notices = {}
 
     def flush(*, boundary: bool = False) -> None:
         nonlocal pending_heading
@@ -376,6 +380,19 @@ def normalize(text: str) -> str:
             continue
         if name:
             flush(boundary=True)
+        if name == "comment" and (value.startswith("©") or value.lower().startswith("copyright")):
+            fields = metadata.labelled(value)
+            if len(fields) == 1 and fields[0][0] == "copyright":
+                name, value = fields[0]
+                line = "{copyright: %s}" % value
+        if name == "copyright":
+            # A reader may emit both the header field and the same printed footer notice.
+            key = value.removeprefix("©").strip().casefold()
+            if key in rights_notices:
+                if value.startswith("©"):
+                    out[rights_notices[key]] = line
+                continue
+            rights_notices[key] = len(out)
         if name in ("section", "comment", "start_of_verse", "start_of_chorus", "start_of_bridge"):
             grid_label = known.grids.get(value.casefold())
             if grid_label or value.casefold() == "instrumental":
@@ -399,6 +416,7 @@ def normalize(text: str) -> str:
             out.append(line)
             if name in ("new_song", "title"):
                 known = _SongSections()
+                rights_notices.clear()
                 section, label, named = "verse", "", False
             continue
         if not line.strip():
@@ -435,6 +453,7 @@ def guess_title(text: str) -> str:
     head = lines[first].strip().lstrip("#").strip()
     rest = [line for line in lines[first + 1:] if line.strip()]
     if not head or not rest or _DIRECTIVE.match(head) or _INLINE.search(head) or _LABEL.match(head) \
+            or metadata.labelled(head) \
             or chord_tokens(head) is not None or len(head) > 80:
         return text
     stands_alone = first + 1 < len(lines) and not lines[first + 1].strip()

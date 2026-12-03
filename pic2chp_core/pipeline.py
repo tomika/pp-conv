@@ -29,7 +29,7 @@ COLUMN_PROMPT = (
     "to bottom, including the first chord-only section if present. Unlabeled opening lines "
     "continue the preceding column.",
 )
-COLUMN_RULES = (" Skip printed staff notation, page numbers, footers and logos. "
+COLUMN_RULES = (" Skip printed staff notation, page numbers and logos. Keep song credits even in footers. "
                 "Copy chord rows only where the picture shows them. "
                 "Leave an empty line after each chord-only passage. Do not output a song separator.")
 

@@ -1,9 +1,13 @@
 """Prompts for general vision-language models (``kind: vlm``)."""
+from . import metadata
 
 SECTIONS = """
 Mark each printed section heading with {section: exact heading}. Copy the heading in its original language.
 If a section continues across a blank line or onto this column or page, just continue its content.
-The next heading closes the preceding section. Keep credits and performance notes as {comment: text}.
+The next heading closes the preceding section. Copy song metadata, including credits in footers,
+as {field: value}, one field per line. Use only the value, without its field label.
+""" + metadata.GUIDE + """
+For example "Ford.: A. Nagy" gives {lyricist: A. Nagy}. Keep other notes as {comment: text}.
 Each row of a separate band arrangement or playing-order table is one comment, including its label.
 For example a printed "Intro: Am" yields two lines: {section: Intro} then Am.
 Transcribe every instrumental row including those before the first sung stanza.

@@ -755,8 +755,6 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
             first = end  # printed sheets: only the last chord row belongs to the lyric row
             if row is None and all(len(names_of(q)) <= 3 for q in range(k, end + 1)):
                 first = k  # handwriting: chords at uneven heights come as several rows
-            for q in range(k, first):
-                out.append(standalone(q))
             names = [name for q in range(first, end + 1) for name in names_of(q)]
             chord_line, lyric_line = lines[end], lines[lyric_k]
             lyric = lyric_line.strip()
@@ -779,6 +777,20 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                 note["glyphs"] = info.get("glyphs")
                 note["clusters"] = info.get("clusters")
                 seen = info.get("clusters")
+                if xs and k < first and ceiling is not None and row.y1 - ceiling.y2 <= 2 * row.height:
+                    # The model can split a single printed chord row into several lines.
+                    # Check the whole gap before emitting the earlier chords as a grid.
+                    combined = [name for q in range(k, end + 1) for name in names_of(q)]
+                    if seen == len(combined):
+                        between = [r for r in rows if ceiling.y2 < (r.y1 + r.y2) / 2 < row.y1]
+                        expected = " ".join(combined)
+                        if len(between) == 1 and chordpro.grid_row(between[0].text, labeled=True) == expected \
+                                and chordpro.grid_row(" ".join(lines[k:end + 1]), labeled=True) == expected:
+                            measured = chord_blobs(pixels, row, len(combined), ceiling, xs[0], xs[-1],
+                                                   sum(map(len, combined)), names=combined)
+                            if measured:
+                                first, names, spots = k, combined, measured
+                                note["chords"] = names
                 if reread and xs and seen and seen != len(names) and info["glyphs"] <= 4 * seen + 6:
                     # The picture shows another number of chord symbols than the model
                     # read (it skipped one, or invented some): read just this strip again.
@@ -826,6 +838,8 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                     merged = spread_evenly(lyric, names)
                     stats["guessed"] += 1
                     note["how"] = "guessed"
+            for q in range(k, first):
+                out.append(standalone(q))
             if note.get("empty"):
                 undecided.append((len(out), lyric, note["how"]))
             if debug is not None:

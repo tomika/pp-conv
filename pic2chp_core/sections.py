@@ -101,9 +101,7 @@ def _metadata_lines(answer, label, allowed):
         return "{comment: %s}" % label
     lines = []
     for kind, value in fields:
-        if kind == "composer" and value == label and label.isupper():
-            value = value.title()
-        elif kind == "comment":
+        if kind == "comment":
             # Some models echo the original entry after returning its metadata.
             for printed in credited:
                 value = value.replace(printed, "")

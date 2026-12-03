@@ -413,6 +413,9 @@ def normalize(text: str) -> str:
             section, label, named = "verse", "", False
             continue
         if name:
+            formatted = metadata.normalize_case(name, value)
+            if formatted != value:
+                line = "{%s: %s}" % (name, formatted)
             out.append(line)
             if name in ("new_song", "title"):
                 known = _SongSections()

@@ -3,6 +3,8 @@ import re
 
 FIELDS = ("title", "subtitle", "artist", "composer", "lyricist", "copyright", "album",
           "year", "key", "time", "tempo", "duration", "capo")
+NAME_FIELDS = ("artist", "composer", "lyricist")
+TITLE_FIELDS = ("title", "subtitle")
 
 GUIDE = """Use the printed primary title as title; use a subtitle or original-language title as subtitle.
 On translated sheets a phrase under the local title is often the original title, followed by
@@ -51,6 +53,18 @@ _KEY_OPTION = re.compile(r"^(?:(?:alternatív|női|férfi|fiú|lány)\s+hangnem|
 _EVENT = r"(?:iskola|suli|tábor|konferencia|fesztivál|school|camp|conference|workshop|festival)"
 _EVENT_YEAR = re.compile(r"\b" + _EVENT + r"\b\s*[-–—,:]?\s*(?:19|20)\d{2}\b|"
                          r"\b(?:19|20)\d{2}\s+[^:;|]{0,40}\b" + _EVENT + r"\b", re.I)
+
+
+def normalize_case(field: str, value: str) -> str:
+    """Normalize uppercase names and titles, preserving their punctuation."""
+    if field in NAME_FIELDS:
+        parts = re.split(r"([,;/&|])", value)
+        return "".join(part.title() if part.isupper() else part for part in parts)
+    if field in TITLE_FIELDS and value.isupper():
+        # A title may start with a songbook number or an opening quotation mark.
+        first_letter = next(index for index, char in enumerate(value) if char.isupper())
+        return value[:first_letter] + value[first_letter:].capitalize()
+    return value
 
 
 def performance_or_event_note(label):

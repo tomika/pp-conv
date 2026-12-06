@@ -77,7 +77,16 @@ class Service:
     # ---------------------------------------------------------------------------- requests
 
     def effective(self, request: Mapping, operation: str) -> Dict:
-        return opts.effective(self.settings.defaults(), request, operation)
+        values = opts.effective(self.settings.defaults(), request, operation)
+        quant = values.get("quant")
+        if quant and request.get("quant") is None and not (values.get("model") or values.get("hf")):
+            # A saved quantization can belong to the previous automatic model or another device.
+            device = values["device"]
+            cpu = device == "cpu" or (device == "auto" and not self.devices.devices())
+            preset = self.catalogue["models"][self.catalogue["default"]["cpu" if cpu else "gpu"]]
+            if quant not in chp_store.quantizations(preset):
+                values["quant"] = None
+        return values
 
     def submit(self, operation: str, data: bytes, input_format: str, name: str, raw_options,
                source: str, client: str) -> Job:
@@ -124,7 +133,8 @@ class Service:
                 quant.update(hardware.quant_fit(preset, quant["quant"], machine) if preset else {})
         listing["machine"] = machine
         listing["recommended"] = hardware.recommend(self.catalogue, machine)
-        listing["defaultChoice"] = {key: self.settings.defaults().get(key) for key in ("model", "quant")}
+        defaults = self.effective({}, "chords")
+        listing["defaultChoice"] = {key: defaults.get(key) for key in ("model", "quant")}
         return listing
 
     def lookup_model(self, repo: str) -> Dict:

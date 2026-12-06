@@ -2,7 +2,7 @@
   "_comment": "Model presets. hf = Hugging Face GGUF repository; revision, mmproj and files are pinned by tools/update_models.py (name, size and SHA-256 of every file), and pic2chp downloads exactly these into its model cache. quant: default quantization per device. kind: vlm = free-form prompt, ocr = fixed task prompt and plain-text answer. label and description are shown in the plugin settings; keep them very short. recommend: model:quant candidates per device, best first; pp-conv recommends the first that fits the machine's GPU (gpu) or system memory (cpu).",
   "default": {
     "gpu": "qwen35-9b",
-    "cpu": "qwen35-4b"
+    "cpu": "visionpsy2-850m"
   },
   "recommend": {
     "gpu": [
@@ -17,7 +17,7 @@
       "glm-ocr:Q8_0"
     ],
     "cpu": [
-      "qwen35-4b:Q4_K_M",
+      "visionpsy2-850m:Q8_0",
       "qwen35-2b:Q4_K_M",
       "glm-ocr:Q8_0"
     ]

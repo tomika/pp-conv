@@ -78,9 +78,9 @@ goes to Audiveris. The job tells what was decided: `route` (`score` or `chords-a
 type. Ruled paper, chord diagrams and lyric text are not taken for staves; when
 the guess is wrong, ask for the operation explicitly.
 
-**Which model**: with a 12-16 GB GPU `qwen35-9b` (the default; the best on every kind of
-sheet, handwriting included); with 8 GB `qwen35-4b`; for printed sheets on a small GPU or the
-CPU `glm-ocr` (much faster, cannot read handwriting). The vision models are slow on the CPU.
+The default model for CPU-only conversion is `visionpsy2-850m` at Q8_0, tuned for printed chord
+sheets. On a GPU the default is `qwen35-9b` at Q8_0, the higher-quality model for printed and
+handwritten sheets. A smaller GPU can run it with CPU offload, or you can select a smaller model.
 The Models page measures the GPU memory and the system memory and recommends the best model
 and quantization that fits (the `recommend` list of [models.json](pic2chp_core/models.json)).
 Any other GGUF vision model of Hugging Face can be added there too.
@@ -180,6 +180,21 @@ installed state, quantizations with the models they exist for, the devices of th
 backends), range, default and the operations it applies to. Switches with `"scope": "server"`
 (model, quant, hf, device, threads, ctx, server_args) decide how llama-server runs: a different
 value loads the model again.
+
+For printed chord sheets, selecting **CPU** uses **VisionPsy2-850M** by default. The preset
+defaults to Q8_0 and uses the measured chord placement method. Enable **LightOnOCR chord review**
+in the advanced recognition options to review doubtful chord rows. The service sends cropped strips in one
+batch per document and keeps one llama-server model loaded at a time. An accepted
+strip must contain the number of chord symbols measured in the picture. Offline
+jobs can use the review after both Q8_0 presets have been installed.
+
+| Use | Example chord options |
+|---|---|
+| Printed sheets on CPU | `{"model":"visionpsy2-850m","device":"cpu","ocr_reread":true}` |
+| Qwen3.5 9B on a CUDA card with less VRAM | `{"model":"qwen35-9b","quant":"Q8_0","device":"cuda","ctx":8192,"server_args":"--n-gpu-layers 14"}` |
+
+The Qwen example puts 14 layers on the GPU and uses system RAM for the remaining
+layers. The context size also limits the combined image, prompt and answer tokens.
 
 | Request | Answer |
 |---|---|

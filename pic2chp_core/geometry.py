@@ -21,10 +21,11 @@ import io
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
@@ -659,6 +660,19 @@ def ruled_song_breaks(lines: List[str], lyric_at: List[int], row_of_line: Dict[i
     return inserted
 
 
+def _trim_tall_words(row: Optional[Row]) -> Optional[Row]:
+    if row is None:
+        return None
+    heights = [word.y2 - word.y1 for word in row.words if len(word.text) >= 2]
+    if len(heights) < 3:
+        return row
+    limit = 1.65 * statistics.median(heights)
+    kept = [word for word in row.words if word.y2 - word.y1 <= limit]
+    if len(kept) == len(row.words) or len(kept) < 2:
+        return row
+    return replace(row, words=kept, y1=min(word.y1 for word in kept), y2=max(word.y2 for word in kept))
+
+
 def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[Word]] = None,
            debug: Optional[list] = None, reread=None, spell: bool = True,
            progress=None, split: bool = False) -> Tuple[str, Dict[str, int]]:
@@ -774,6 +788,14 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                 letters = sum(len(name) for name in names)
                 spots = chord_blobs(pixels, row, len(names), ceiling, xs[0], xs[-1], letters, info,
                                     names) if xs else []
+                if xs and info.get("glyphs") == 0:
+                    adjusted, adjusted_ceiling = _trim_tall_words(row), _trim_tall_words(ceiling)
+                    if adjusted is not row or adjusted_ceiling is not ceiling:
+                        recovered: dict = {}
+                        retry = chord_blobs(pixels, adjusted, len(names), adjusted_ceiling, xs[0], xs[-1],
+                                            letters, recovered, names)
+                        if retry and recovered.get("clusters") == len(names):
+                            spots, info = retry, recovered
                 note["glyphs"] = info.get("glyphs")
                 note["clusters"] = info.get("clusters")
                 seen = info.get("clusters")

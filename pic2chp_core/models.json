@@ -1,5 +1,5 @@
 {
-  "_comment": "Model presets. hf = Hugging Face GGUF repository; revision, mmproj and files are pinned by packaging/update_models.py (name, size and SHA-256 of every file), and pic2chp downloads exactly these into its model cache. quant: default quantization per device. kind: vlm = free-form prompt, ocr = fixed task prompt and plain-text answer. label and description are shown in the plugin settings; keep them very short. recommend: model:quant candidates per device, best first; pp-conv recommends the first that fits the machine's GPU (gpu) or system memory (cpu).",
+  "_comment": "Model presets. hf = Hugging Face GGUF repository; revision, mmproj and files are pinned by tools/update_models.py (name, size and SHA-256 of every file), and pic2chp downloads exactly these into its model cache. quant: default quantization per device. kind: vlm = free-form prompt, ocr = fixed task prompt and plain-text answer. label and description are shown in the plugin settings; keep them very short. recommend: model:quant candidates per device, best first; pp-conv recommends the first that fits the machine's GPU (gpu) or system memory (cpu).",
   "default": {
     "gpu": "qwen35-9b",
     "cpu": "qwen35-4b"
@@ -313,6 +313,85 @@
           "sha256": "45bc244a6446aff850521dc41f18bc8d7105ad5f0c2c8c28af04e7cc4f4d50b1"
         }
       }
+    },
+    "visionpsy2-850m": {
+      "label": "VisionPsy2-850M",
+      "description": "Compact vision model for printed chord sheets",
+      "hf": "qvac/VisionPsy2-850M-GGUF",
+      "quant": {
+        "gpu": "Q8_0",
+        "cpu": "Q8_0"
+      },
+      "kind": "vlm",
+      "license": "Apache-2.0",
+      "args": [
+        "--reasoning-budget",
+        "0",
+        "--chat-template-kwargs",
+        "{\"enable_thinking\": false}"
+      ],
+      "revision": "3a168bfe746bed171d34199423356138ca6a761c",
+      "mmproj": {
+        "name": "mmproj-VisionPsy2-850M-q8.gguf",
+        "size": 113564288,
+        "sha256": "fb80f1cd24bc14b359cc19e5507bcd27b002b52bf82efe9e2810fed435cbc5d8"
+      },
+      "files": {
+        "Q5_K_M": {
+          "name": "VisionPsy2-850M-q5_k_m.gguf",
+          "size": 577998848,
+          "sha256": "9f62c30054b51fc844c0d4f6570badf3fcfee778facf0f09bac46b53713d078b"
+        },
+        "Q8_0": {
+          "name": "VisionPsy2-850M-q8_0.gguf",
+          "size": 811843584,
+          "sha256": "2594ffffb6da3560a54c19c9a2a20c4ae27317a2be1f739cdda8244f613e9059"
+        }
+      },
+      "projector": "mmproj-VisionPsy2-850M-q8.gguf",
+      "overlay_format": "visionpsy"
+    },
+    "lightonocr-3-1b": {
+      "label": "LightOnOCR-3-1B",
+      "description": "OCR for reviewing printed chord strips",
+      "hf": "prithivMLmods/LightOnOCR-3-1B-GGUF",
+      "quant": {
+        "gpu": "Q8_0",
+        "cpu": "Q8_0"
+      },
+      "kind": "ocr",
+      "license": "Apache-2.0",
+      "args": [],
+      "revision": "ff5c331ec2cfee9de1c8054c21ccf88b8c5b0faa",
+      "mmproj": {
+        "name": "LightOnOCR-3-1B.mmproj-q8_0.gguf",
+        "size": 449452288,
+        "sha256": "7bbf40e6f3e91626843fdcbba67c7fe774821f3f0c537dcc8c769026a528839a"
+      },
+      "files": {
+        "Q4_K_M": {
+          "name": "LightOnOCR-3-1B.Q4_K_M.gguf",
+          "size": 396701312,
+          "sha256": "c985aaf5455ebb5025f45edfedf0f78e81a11dbfbb30d6de7f9260a1b0012c21"
+        },
+        "Q5_K_M": {
+          "name": "LightOnOCR-3-1B.Q5_K_M.gguf",
+          "size": 444411520,
+          "sha256": "6c9ca18e0531f9f5277e3cd982b84ba83e5f476d2ee239a2288f82413f2ce355"
+        },
+        "Q6_K": {
+          "name": "LightOnOCR-3-1B.Q6_K.gguf",
+          "size": 495103616,
+          "sha256": "ff30affb2811f93f6211bd36dc9623ae265b7894c9b2d0378df37d5e12ce1c65"
+        },
+        "Q8_0": {
+          "name": "LightOnOCR-3-1B.Q8_0.gguf",
+          "size": 639443584,
+          "sha256": "2cf9771aaf236a1c25f389a344510c9ad4daa863e5fdd82651cf7d7834fede1c"
+        }
+      },
+      "projector": "LightOnOCR-3-1B.mmproj-q8_0.gguf",
+      "prompt": ""
     }
   }
 }

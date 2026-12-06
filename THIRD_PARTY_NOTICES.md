@@ -47,3 +47,8 @@ The image contains no model. The models listed in `pic2chp_core/models.json` are
 by the user at run time from Hugging Face, each under the license on its model card, for
 example Qwen3.5 and Qwen3-VL: Apache License 2.0; GLM-OCR: MIT License; Gemma 4: see its
 model card. The web page shows the license of every model before it is downloaded.
+
+[VisionPsy2-850M GGUF](https://huggingface.co/qvac/VisionPsy2-850M-GGUF) and
+[LightOnOCR-3-1B GGUF](https://huggingface.co/prithivMLmods/LightOnOCR-3-1B-GGUF)
+are available under Apache License 2.0. The VisionPsy2 repository includes its
+[attributions](https://huggingface.co/qvac/VisionPsy2-850M-GGUF/blob/main/ATTRIBUTIONS.md).

@@ -152,7 +152,7 @@ class Service:
         # A saved default that pointed at what is gone would make every job fail.
         saved = self.settings.defaults()
         models = self.catalogue["models"]
-        if saved.get("model") == name:
+        if saved.get("model") == name and name not in models:
             self.settings.update({"model": None, "quant": None})
         elif saved.get("quant"):
             owners = [models[saved["model"]]] if saved.get("model") in models else list(models.values())

@@ -54,14 +54,32 @@ class CustomModels:
         except (OSError, ValueError) as exc:
             log.warning("added models in %s ignored: %s", self.path, exc)
             return
+        promoted = {}
         for name, preset in (data.get("models") or {}).items():
-            if name in self.builtin or not self._valid(preset):
+            if not self._valid(preset):
                 log.warning("added model %r ignored", name)
                 continue
+            if name in self.builtin:
+                builtin = self.builtin[name]
+                if preset["hf"].lower() == builtin["hf"].lower() and preset["revision"] == builtin["revision"]:
+                    promoted[name] = preset["files"]
+                else:
+                    log.warning("added model %r ignored", name)
+                continue
             self._models[name] = preset
-        for name, files in (data.get("extra") or {}).items():
-            if name in self.builtin and isinstance(files, dict):
-                self._extra[name] = {q: f for q, f in files.items() if self._valid_file(f)}
+        saved = data.get("extra") or {}
+        for name, builtin in self.builtin.items():
+            files = dict(promoted.get(name, {}))
+            stored = saved.get(name)
+            if isinstance(stored, dict):
+                files.update({q: f for q, f in stored.items() if self._valid_file(f)})
+            pinned = builtin.get("files") or {}
+            pinned_names = {file["name"] for file in pinned.values()}
+            if builtin.get("mmproj"):
+                pinned_names.add(builtin["mmproj"]["name"])
+            extra = {q: f for q, f in files.items() if q not in pinned and f["name"] not in pinned_names}
+            if extra:
+                self._extra[name] = extra
 
     @staticmethod
     def _valid_file(entry) -> bool:

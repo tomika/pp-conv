@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from . import chordpro
+from . import chordpro, llm
 from .layout import _char_width, syllable_starts
 
 try:
@@ -365,6 +365,7 @@ def chord_blobs(pixels, row: Row, count: int, ceiling: Optional[Row],
         runs.append([start, len(on)])
     # drop specks: a real letter is tall enough
     glyphs: List[List[int]] = []
+    ink_top, ink_bottom = y_max, y_min
     for a, b in runs:
         rows_with_ink = np.where(ink[:, a:b].any(axis=1))[0]
         if not len(rows_with_ink):
@@ -376,6 +377,8 @@ def chord_blobs(pixels, row: Row, count: int, ceiling: Optional[Row],
         at_bottom = rows_with_ink[-1] >= band_bottom[a:b].min() - y_min - 2
         if extent >= (0.62 if at_top or at_bottom else 0.38) * h:
             glyphs.append([a, b])
+            ink_top = min(ink_top, y_min + int(rows_with_ink[0]))
+            ink_bottom = max(ink_bottom, y_min + int(rows_with_ink[-1]) + 1)
     if info is not None:
         info["glyphs"] = len(glyphs)
         if glyphs:
@@ -384,6 +387,7 @@ def chord_blobs(pixels, row: Row, count: int, ceiling: Optional[Row],
             info["clusters"] = 1 + sum(1 for k in range(len(glyphs) - 1)
                                        if glyphs[k + 1][0] - glyphs[k][1] >= 0.45 * h)
             info["box"] = (x_lo + glyphs[0][0], y_min, x_lo + glyphs[-1][1], y_max)
+            info["ink_box"] = (x_lo + glyphs[0][0], ink_top, x_lo + glyphs[-1][1], ink_bottom)
     if len(glyphs) < count:
         return []
     if letters and len(glyphs) > 2.5 * letters + 3:
@@ -673,9 +677,71 @@ def _trim_tall_words(row: Optional[Row]) -> Optional[Row]:
     return replace(row, words=kept, y1=min(word.y1 for word in kept), y2=max(word.y2 for word in kept))
 
 
+def _chord_strip(image, box, height: float, *, tight: bool = False):
+    x1, y1, x2, y2 = box
+    pad = int(0.5 * height)
+    pad_y = pad // (3 if tight else 2)
+    strip = image.crop((max(0, x1 - pad), max(0, y1 - pad_y),
+                        min(image.width, x2 + pad), min(image.height, y2 + pad_y)))
+    factor = max(1.0, min(4.0, (96.0 if tight else 72.0) / max(1, strip.height)))
+    if factor > 1.05:
+        strip = strip.resize((round(strip.width * factor), round(strip.height * factor)))
+    return strip
+
+
+@dataclass
+class ChordReview:
+    line: int
+    image: bytes
+    lyric: str
+    spots: List[Tuple[float, float]]
+    xs: List[float]
+    answer: Optional[str] = None
+
+    def replacement(self) -> Optional[str]:
+        if not self.answer:
+            return None
+        names = [name for name, _ in chordpro.row_tokens(self.answer)]
+        if len(names) != len(self.spots) or not all(chordpro.is_chord(name) for name in names):
+            return None
+        return insert_chords(self.lyric, names, self.spots, self.xs)
+
+
+def _review_missing(image, pixels, rows: List[Row], matched: Set[int], index: int, row: Row,
+                    previous: Optional[Row], lyric: str, line: int,
+                    standalone_chords: Set[Tuple[str, ...]]) -> Optional[ChordReview]:
+    # An unassigned, tightly adjacent OCR row must itself look like printed chords.
+    # Require more than one symbol to avoid treating a lone lyric or section label as a chord.
+    if previous is None or index == 0 or index - 1 in matched or "[" in lyric or \
+            _similarity(fold(lyric), row.norm) < 0.72:
+        return None
+    above = rows[index - 1]
+    if not previous.y2 <= above.y1 or not 0 <= row.y1 - above.y2 <= row.height:
+        return None
+    found = chordpro.chord_tokens(above.text)
+    if not found or len(found) < 2:
+        return None
+    xs = char_positions(lyric, row)
+    if not xs:
+        return None
+    names = tuple(name for name, _ in found)
+    if names in standalone_chords:
+        return None  # The model already recorded these chords as an instrumental row.
+    info: dict = {}
+    spots = chord_blobs(pixels, row, len(names), previous, xs[0], xs[-1], sum(map(len, names)), info, names)
+    if info.get("clusters") != len(names) or not spots:
+        return None
+    x1, _, x2, _ = info["box"]
+    if abs(x1 - above.x1) > row.height or abs(x2 - above.x2) > row.height:
+        return None
+    strip = _chord_strip(image, info["ink_box"], row.height, tight=True)
+    return ChordReview(line, llm.png_bytes(strip), lyric, spots, xs)
+
+
 def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[Word]] = None,
            debug: Optional[list] = None, reread=None, spell: bool = True,
-           progress=None, split: bool = False) -> Tuple[str, Dict[str, int]]:
+           progress=None, split: bool = False, reviews: Optional[List[ChordReview]] = None
+           ) -> Tuple[str, Dict[str, int]]:
     """Model answer in overlay form (chord row above lyric row) -> ChordPro with measured
     chord positions. Returns the text and counters for the report."""
     text = chordpro.strip_wrapping(answer).replace("\t", "    ")
@@ -724,6 +790,8 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                     assigned = match_rows(wanted, rows)
             pixels = np.asarray(image.convert("RGB"))
     row_of_line = {k: (rows[j] if j is not None else None) for k, j in zip(lyric_at, assigned)}
+    row_indices = {k: j for k, j in zip(lyric_at, assigned) if j is not None}
+    matched = set(row_indices.values())
     song_breaks = ruled_song_breaks(lines, lyric_at, row_of_line, image) if split and rows else set()
     if spell:
         corrections = spell_fix({k: lines[k] for k in lyric_at}, row_of_line, lang)
@@ -746,6 +814,7 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
 
     out: List[str] = []
     undecided: List[Tuple[int, str, str]] = []
+    standalone_chords: Set[Tuple[str, ...]] = set()
     previous_row: Optional[Row] = None
     k = 0
     while k < len(lines):
@@ -764,6 +833,8 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
             if lyric_k is None:
                 for q in range(k, end + 1):
                     out.append(standalone(q))
+                    if reviews is not None:
+                        standalone_chords.add(tuple(names_of(q)))
                 k = end + 1
                 continue
             first = end  # printed sheets: only the last chord row belongs to the lyric row
@@ -774,6 +845,7 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
             lyric = lyric_line.strip()
             stats["pairs"] += 1
             merged = None
+            review = None
             note = {"lyric": lyric, "chords": names, "how": ""}
             if row is not None and pixels is not None:
                 xs = char_positions(lyric, row)
@@ -813,25 +885,25 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                             if measured:
                                 first, names, spots = k, combined, measured
                                 note["chords"] = names
-                if reread and xs and seen and seen != len(names) and info["glyphs"] <= 4 * seen + 6:
+                if (reread or reviews is not None) and xs and seen and seen != len(names) \
+                        and info["glyphs"] <= 4 * seen + 6:
                     # The picture shows another number of chord symbols than the model
                     # read (it skipped one, or invented some): read just this strip again.
-                    x1, y1, x2, y2 = info["box"]
-                    pad = int(0.5 * row.height)
-                    strip = image.crop((max(0, int(x1) - pad), max(0, int(y1) - pad // 2),
-                                        min(image.width, int(x2) + pad), min(image.height, int(y2) + pad // 2)))
-                    factor = max(1.0, min(4.0, 72.0 / max(1, strip.height)))
-                    if factor > 1.05:
-                        strip = strip.resize((round(strip.width * factor), round(strip.height * factor)))
-                    again = [name for name, _ in chordpro.row_tokens(reread(strip).replace(",", " "))]
-                    note["reread"] = again
-                    if len(again) == seen and all(_CHORDISH.match(t) for t in again):
-                        names = again
-                        note["chords"] = names
-                        letters = sum(len(name) for name in names)
-                        spots = chord_blobs(pixels, row, len(names), ceiling, xs[0], xs[-1], letters, info,
-                                            names)
-                        stats["reread"] += 1
+                    if reread:
+                        strip = _chord_strip(image, info["box"], row.height)
+                        again = [name for name, _ in chordpro.row_tokens(reread(strip).replace(",", " "))]
+                        note["reread"] = again
+                        if len(again) == seen and all(_CHORDISH.match(t) for t in again):
+                            names = again
+                            note["chords"] = names
+                            spots = chord_blobs(pixels, row, seen, ceiling, xs[0], xs[-1], sum(map(len, names)),
+                                                {}, names)
+                            stats["reread"] += 1
+                    if reviews is not None and (seen != len(names) or not spots):
+                        candidates = chord_blobs(pixels, row, seen, ceiling, xs[0], xs[-1])
+                        if candidates:
+                            strip = _chord_strip(image, info["ink_box"], row.height, tight=True)
+                            review = ChordReview(len(out) + first - k, llm.png_bytes(strip), lyric, candidates, xs)
                 if spots:
                     merged = insert_chords(lyric, names, spots, xs)
                     stats["measured"] += 1
@@ -862,17 +934,27 @@ def refine(answer: str, image, lang: Optional[str] = None, words: Optional[List[
                     note["how"] = "guessed"
             for q in range(k, first):
                 out.append(standalone(q))
+            if review is not None:
+                reviews.append(review)
             if note.get("empty"):
                 undecided.append((len(out), lyric, note["how"]))
             if debug is not None:
                 note["row"] = row.text if row is not None else None
                 debug.append(note)
             out.append(merged)
+            standalone_chords.clear()
             previous_row = row or previous_row
             k = lyric_k + 1
             continue
         if kind == "lyric":
-            out.append(lines[k].strip())
+            lyric = lines[k].strip()
+            if reviews is not None and k in row_indices:
+                review = _review_missing(image, pixels, rows, matched, row_indices[k], row_of_line[k],
+                                         previous_row, lyric, len(out), standalone_chords)
+                if review is not None:
+                    reviews.append(review)
+            out.append(lyric)
+            standalone_chords.clear()
             previous_row = row_of_line.get(k) or previous_row
         else:
             out.append(lines[k].strip())

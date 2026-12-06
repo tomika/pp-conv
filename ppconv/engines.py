@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 from xml.etree import ElementTree as ET
 
-from pic2chp_core import chordpro, geometry, llm, lyrics, metadata, pipeline, sections
+from pic2chp_core import chordpro, geometry, llm, lyrics, metadata, notation, pipeline, sections
 from pic2mxl_core import engine as mxl_engine
 
 from . import detect, pdfpages, scoreexcerpts, scoretempo
@@ -277,6 +277,11 @@ class ChordsRunner:
             paths = self.store.ensure(plan.preset, plan.model["quant"], offline=bool(plan.args.offline),
                                       status=status)
         spec = self.spec(plan, paths)
+        review_chords = (job.options.get("ocr_reread") and plan.preset == "visionpsy2-850m" and
+                         plan.args.mode == "hybrid" and not plan.args.no_reread and not prompt_file)
+        read_end = MIXED_CHORDS_END if scores_by_page else 97
+        if review_chords:
+            read_end = 67 if scores_by_page else 85
         status.report(11, "load-model")
         status.log("model %s on %s" % (spec.label, spec.device_label or "the CPU"))
         loading = {"noted": 0.0}
@@ -294,25 +299,23 @@ class ChordsRunner:
                 status.log("model loaded in %s s" % after.get("loadSeconds"))
             if plan.args.mode == "hybrid" and not geometry.available():
                 status.log("tesseract/numpy missing: chord positions will not be measured")
-            texts = []
+            readings = []
+            strips: List[geometry.ChordReview] = []
             count = sum(map(len, pages))
             index = 0
             column_args = copy(plan.args)
             column_args.rotate = "0"
-            for number, (original, columns) in enumerate(zip(originals, pages), 1):
+            for number, columns in enumerate(pages, 1):
                 cut = len(columns) > 1
                 if len(pages) > 1:
                     status.log("page %d of %d" % (number, len(pages)))
                 if cut:
                     status.log("PDF page %d: reading left and right columns separately" % number)
-                page_scores = scores_by_page.get(original)
-                page_texts = []
+                page_readings = []
                 for column, picture in enumerate(columns):
                     page_status = status
-                    if scores_by_page:
-                        page_status = PageStatus(status, index, count, end=MIXED_CHORDS_END)
-                    elif count > 1:
-                        page_status = PageStatus(status, index, count)
+                    if scores_by_page or review_chords or count > 1:
+                        page_status = PageStatus(status, index, count, end=read_end)
                     can_split = split and not cut
                     args = column_args if cut else plan.args
                     prompt = pipeline.choose_prompt(args, plan.model, can_split)
@@ -324,19 +327,42 @@ class ChordsRunner:
                                 prompt += ("\nThe PDF contains this text in the pictured column. Use it to "
                                            "check for missing lines and spelling. Follow the picture for "
                                            "headings, chord positions, and musical symbols. Extracted text:\n" + native)
-                    content = pipeline.recognize(server, picture, args, plan.model, prompt=prompt, split=can_split,
-                                                 status=page_status, note=status.log, keep=keep, devices=spec.devices)
+                    reviews: List[geometry.ChordReview] = []
+                    recognition_options = {"reviews": reviews} if review_chords else {}
+                    if cut and column > 0 and plan.preset == "visionpsy2-850m":
+                        recognition_options["continued_column"] = True
+                    content = pipeline.recognize(
+                        server, picture, args, plan.model, prompt=prompt, split=can_split,
+                        status=page_status, note=status.log, keep=keep, devices=spec.devices, **recognition_options)
+                    strips.extend(reviews)
+                    page_readings.append((content, reviews))
+                    index += 1
+                readings.append(page_readings)
+            if strips:
+                self.llm.release()
+                server = None
+                review_end = MIXED_CHORDS_END if scores_by_page else 94
+                self._review_chords(strips, plan, status, read_end, review_end)
+                status.report(review_end, "reload-model")
+                server = self.llm.acquire(spec, cancelled=status.cancelled, on_wait=waiting)
+            texts = []
+            for number, (original, columns, page_readings) in enumerate(zip(originals, pages, readings), 1):
+                page_scores = scores_by_page.get(original)
+                page_texts = []
+                for picture, (content, reviews) in zip(columns, page_readings):
+                    if review_chords:
+                        content = pipeline.finish_reviews(content, reviews, status.log)
                     if page_scores:
-                        page_status.report(97, "place-score-excerpts")
+                        status.report(MIXED_CHORDS_END, "place-score-excerpts")
                         region = regions.get(picture, (0, 0, 1, 1))
                         try:
                             with Image.open(original) as image:
-                                content = scoreexcerpts.place(content, image, page_scores, region, args.lang, status.log)
+                                content = scoreexcerpts.place(content, image, page_scores, region, plan.args.lang,
+                                                              status.log)
                         except (OSError, ValueError) as exc:
                             status.log("warning: could not place score excerpts on PDF page %d: %s" % (number, exc))
                     page_texts.append(content.strip("\n"))
-                    index += 1
-                texts.append(join_columns(page_texts) if cut else page_texts[0])
+                texts.append(join_columns(page_texts) if len(columns) > 1 else page_texts[0])
             text = join_pages(texts, split)
             if scores_by_page:
                 status.report(73, "finalize-chords")
@@ -353,7 +379,8 @@ class ChordsRunner:
                                          keep_words=plan.args.no_spell, server=server if classify_with_model else None,
                                          check=status.check, note=status.log)
         finally:
-            self.llm.release()
+            if server is not None:
+                self.llm.release()
         if scores_by_page:
             excerpts = {score.picture.stem: score.picture for scores in scores_by_page.values() for score in scores}
             text = self._embed_scores(text, excerpts, job.work_dir / "excerpts", status)
@@ -365,6 +392,32 @@ class ChordsRunner:
             status.log("%d songs on the page: one .chp per song in a ZIP" % len(songs))
             return Result(pipeline.conversion_bytes(text, "chords-split"), ".zip", ZIP_TYPE)
         return Result(pipeline.conversion_bytes(text, "chords"), ".chp", CHP_TYPE)
+
+    def _review_chords(self, strips: List[geometry.ChordReview], primary: ChordPlan, status: JobStatus,
+                       start: int, end: int) -> None:
+        status.report(start, "load-chord-ocr")
+        status.log("LightOnOCR: reviewing %d doubtful chord strips" % len(strips))
+        try:
+            plan = self.plan({"model": "lightonocr-3-1b", "quant": "Q8_0", "device": primary.args.device,
+                              "threads": primary.args.threads, "offline": primary.args.offline, "ctx": 4096}, "chords")
+            paths = self.store.ensure(plan.preset, plan.model["quant"], offline=bool(plan.args.offline), status=status)
+            server = self.llm.acquire(self.spec(plan, paths), cancelled=status.cancelled)
+        except (ModelError, llm.ServerError, OSError, ValueError) as exc:
+            status.log("warning: LightOnOCR unavailable, keeping the initial chord readings: %s" % exc)
+            return
+        try:
+            for index, strip in enumerate(strips):
+                status.report(start + (end - start) * index // len(strips), "review-chord-strips")
+                try:
+                    reply = server.chat(strip.image, "", max_tokens=120, temperature=0,
+                                        progress=lambda *_: status.check())
+                    if reply["finish"] == "stop":
+                        strip.answer = notation.strip_chords(reply["text"])
+                except llm.ServerError as exc:
+                    status.log("warning: LightOnOCR strip review stopped: %s" % exc)
+                    break
+        finally:
+            self.llm.release()
 
     def _embed_scores(self, text: str, excerpts: Mapping[str, Path], work: Path, status: JobStatus) -> str:
         count = sum(match[1] in excerpts for match in scoreexcerpts.MARKER.finditer(text))

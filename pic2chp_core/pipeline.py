@@ -10,9 +10,9 @@ import json
 import time
 import zipfile
 from pathlib import Path
-from typing import Callable, Dict, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
-from . import chordpro, geometry, layout, llm, prompts
+from . import chordpro, geometry, layout, llm, notation, prompts
 
 IMAGE_SUFFIXES = (".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp")
 OUT_SUFFIX = ".chp"
@@ -75,11 +75,13 @@ def answer_mode(args, model: Dict) -> str:
 
 def recognize(server: "llm.Server", src: Path, args, model: Dict, *, prompt: str, split: bool,
               status, note: Callable[[str], None], keep: Optional[Path] = None,
-              devices: Sequence[str] = ()) -> str:
+              devices: Sequence[str] = (), reviews: Optional[List[geometry.ChordReview]] = None,
+              continued_column: bool = False) -> str:
     """Prepare ``src``, let the model read it and turn the answer into ChordPro text.
 
     ``status`` takes ``report(percent, stage)`` and ``inference(stage, done, total)`` calls (see
-    progress.Progress). ``keep`` receives the intermediate files when given.
+    progress.Progress). ``keep`` receives the intermediate files when given. In hybrid
+    mode, supplying ``reviews`` defers ChordPro cleanup so review line numbers stay valid.
     """
     from . import prepare  # needs Pillow
 
@@ -114,15 +116,18 @@ def recognize(server: "llm.Server", src: Path, args, model: Dict, *, prompt: str
     mode = answer_mode(args, model)
     if mode == "hybrid":
         trace = [] if keep else None
+        repair_notation = not args.prompt_file and (model["preset"] or {}).get("overlay_format") == "visionpsy"
+        answer = (notation.visionpsy_overlay(reply["text"], continued_column=continued_column)
+                  if repair_notation else reply["text"])
 
         def reread(strip):
-            return chordpro.strip_wrapping(server.chat(
-                llm.png_bytes(strip), geometry.STRIP_PROMPT, max_tokens=200)["text"])
+            text = server.chat(llm.png_bytes(strip), geometry.STRIP_PROMPT, max_tokens=200)["text"]
+            return notation.strip_chords(text) if repair_notation else chordpro.strip_wrapping(text)
 
         text, measured = geometry.refine(
-            reply["text"], prepared.image, args.lang, debug=trace,
+            answer, prepared.image, args.lang, debug=trace,
             reread=reread if model["kind"] == "vlm" and not args.no_reread else None,
-            spell=not args.no_spell, split=split,
+            spell=not args.no_spell, split=split, reviews=reviews,
             progress=(lambda row, total:
                       status.report(80 + 17 * row // total, "align-chords")) if status.enabled else None)
         if measured["spelling"]:
@@ -130,7 +135,8 @@ def recognize(server: "llm.Server", src: Path, args, model: Dict, *, prompt: str
         if keep:
             (keep / (src.stem + ".measure.json")).write_text(
                 json.dumps(trace, ensure_ascii=False, indent=1), encoding="utf-8")
-        text = chordpro.clean(text)
+        if reviews is None:
+            text = chordpro.clean(text)
         note("chord rows: %d measured in the picture, %d by the model's columns, %d guessed, "
              "%d dropped (not in the picture), %d read again" % (measured["measured"],
              measured["by_columns"], measured["guessed"], measured["dropped"], measured["reread"]))
@@ -145,6 +151,20 @@ def recognize(server: "llm.Server", src: Path, args, model: Dict, *, prompt: str
     note("%.0f s (%s prompt + %s answer tokens)" % (
         time.time() - started, usage.get("prompt_tokens", "?"), usage.get("completion_tokens", "?")))
     return text
+
+
+def finish_reviews(text: str, reviews: Sequence[geometry.ChordReview], note: Callable[[str], None]) -> str:
+    if reviews:
+        lines = text.split("\n")
+        accepted = 0
+        for review in reviews:
+            replacement = review.replacement()
+            if replacement is not None:
+                lines[review.line] = replacement
+                accepted += 1
+        note("LightOnOCR: accepted %d of %d chord strips" % (accepted, len(reviews)))
+        text = "\n".join(lines)
+    return chordpro.clean(text)
 
 
 def conversion_bytes(text: str, operation: str) -> bytes:

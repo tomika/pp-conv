@@ -78,6 +78,8 @@ SPECS = (
     Spec("lang", "text", "Text languages", "Tesseract codes, e.g. hun+eng", "Recognition"),
     Spec("no_reread", "flag", "Keep chord rows", "Do not re-read doubtful chord rows", "Recognition",
          default=False, when={"mode": ["hybrid"]}, advanced=True),
+    Spec("ocr_reread", "flag", "LightOnOCR chord review", "Re-read doubtful printed chord strips",
+         "Recognition", default=False, when={"model": ["visionpsy2-850m"], "mode": ["hybrid"]}, advanced=True),
     Spec("no_spell", "flag", "Keep model words", "Skip the dictionary correction", "Recognition",
          default=False, when={"mode": ["hybrid"]}, advanced=True),
     Spec("max_side", "integer", "Longest side", "Picture size sent to the model, px", "Picture",

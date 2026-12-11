@@ -6,6 +6,7 @@ import subprocess
 import time
 import wave
 from bisect import bisect_right
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import List, NamedTuple, Sequence, Tuple
@@ -15,8 +16,10 @@ from pic2chp_core import chordpro
 from .jobs import Job, JobStatus
 from .util import tail, write_json
 
-AUDIO_DEMUXERS = {".mp3": "mp3", ".wav": "wav", ".flac": "flac", ".m4a": "mov"}
-AUDIO_INPUTS = tuple(AUDIO_DEMUXERS)
+# Common formats advertised to existing API clients. FFmpeg probes the uploaded bytes.
+AUDIO_INPUTS = (".mp3", ".wav", ".flac", ".m4a")
+# The upload is a seekable stdin file. Restrict FFmpeg to that descriptor for input.
+MEDIA_INPUT = ("-protocol_whitelist", "fd", "-i", "fd:")
 SAMPLE_RATE = 44100
 MAX_SECONDS = 15 * 60
 CHORDINO = "/opt/chordino/chordextract"
@@ -41,11 +44,12 @@ class TimedLyric(NamedTuple):
 
 
 def _run(args: Sequence[str], status: JobStatus, output: Path, errors: Path, message: str,
-         timeout: float = 180) -> None:
+         timeout: float = 180, input_file: Path | None = None) -> None:
     """Keep the worker cancellable and reap the child before releasing the audio queue."""
     deadline = time.monotonic() + timeout
-    with output.open("wb") as out, errors.open("wb") as err:
-        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=err) as process:
+    source = input_file.open("rb") if input_file else nullcontext(subprocess.DEVNULL)
+    with source as stdin, output.open("wb") as out, errors.open("wb") as err:
+        with subprocess.Popen(args, stdin=stdin, stdout=out, stderr=err) as process:
             try:
                 while process.poll() is None:
                     status.check()
@@ -164,10 +168,10 @@ class AudioRunner:
     def _recognize(self, job: Job, status: JobStatus, decoded: Path) -> Tuple[List[Change], float]:
         work = job.work_dir
         _run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
-              "-protocol_whitelist", "file", "-f", AUDIO_DEMUXERS[job.input_format], "-i", str(job.input_path),
+              *MEDIA_INPUT,
               "-map", "0:a:0", "-t", str(MAX_SECONDS + 1), "-ac", "1", "-ar", str(SAMPLE_RATE),
               "-c:a", "pcm_s16le", str(decoded)], status, work / "ffmpeg.stdout.log", work / "ffmpeg.log",
-             "Could not decode the audio")
+             "FFmpeg could not decode an audio stream from this file", input_file=job.input_path)
         with wave.open(str(decoded), "rb") as wav:
             duration = wav.getnframes() / wav.getframerate()
         if duration > MAX_SECONDS:

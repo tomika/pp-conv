@@ -15,7 +15,7 @@ wslc; there are no native builds).
 | `chords` | photo, scan or screenshot of lyrics with chords, or a PDF of them (up to 12 pages) | ChordPro page (`.chp`) |
 | `chords-split` | the same, a page (or PDF) with several songs | ZIP, one `.chp` per song |
 | `score` | sheet music picture or PDF | compressed MusicXML (`.mxl`) |
-| `audio-song` | MP3, WAV, FLAC or M4A recording, up to 15 minutes | ChordPro draft with lyrics, chords and instrumental grids (`.chp`) |
+| `audio-song` | Audio or video file with a decodable audio stream, up to 15 minutes | ChordPro draft with lyrics, chords and instrumental grids (`.chp`) |
 | `audio-chords` | The same audio formats | ChordPro chord grid (`.chp`) |
 
 Reading a song sheet needs a vision model, and starting llama-server with a model takes from
@@ -90,7 +90,9 @@ Any other GGUF vision model of Hugging Face can be added there too.
 ## Audio song conversion
 
 Choose or drop a recording on the Jobs page to select **Audio → lyrics and chords**, or submit
-`audio-song` over REST. Chordino estimates the harmony. The CPU build of `whisper.cpp` compares
+`audio-song` over REST. FFmpeg detects the uploaded format from its contents and decodes the first
+audio stream. This covers self-contained recordings such as M4A, AAC, Opus and WMA as well as
+video containers such as MP4 and WebM. Chordino estimates the harmony. The CPU build of `whisper.cpp` compares
 a continuous transcript to overlapping windows with stereo centre enhancement. The writer places
 chords in the lyrics and writes instrumental sections as grids. Review the words, chord names and
 section boundaries against the recording. The syllable start times are estimated within words.

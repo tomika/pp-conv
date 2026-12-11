@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Sequence, Tuple
 
 from . import audio_vocals
-from .audio import AUDIO_DEMUXERS, Change, _LITERAL, _lyrics_rows, _run, make_chart
+from .audio import MEDIA_INPUT, Change, _LITERAL, _lyrics_rows, _run, make_chart
 from .jobs import Job, JobStatus
 from .models import ModelError, ModelFile, ModelStore, copy_verified
 from .util import write_json
@@ -371,10 +371,10 @@ def _enhance(job: Job, status: JobStatus, folder: Path):
     from scipy import ndimage, signal
 
     raw = folder / "stereo.raw"
-    _run(["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", AUDIO_DEMUXERS[job.input_format],
-          "-i", str(job.input_path),
+    _run(["ffmpeg", "-nostdin", "-v", "error", *MEDIA_INPUT,
           "-map", "0:a:0", "-ac", "2", "-ar", str(RATE), "-f", "f32le", str(raw)], status,
-         job.work_dir / "speech-decode.txt", job.work_dir / "speech-decode.log", "Could not prepare singing audio")
+         job.work_dir / "speech-decode.txt", job.work_dir / "speech-decode.log", "Could not prepare singing audio",
+         input_file=job.input_path)
     stereo = np.fromfile(raw, dtype="<f4").reshape(-1, 2).T
     mid = (stereo[0] + stereo[1]) * 0.5
     side = (stereo[0] - stereo[1]) * 0.5
@@ -496,9 +496,8 @@ class SongRunner:
         work = job.work_dir
         folder = decoded.parent
         info, beat_file = folder / "tags.json", work / "beats.json"
-        _run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-f", AUDIO_DEMUXERS[job.input_format],
-              "-show_entries", "format_tags", "-of", "json", str(job.input_path)], status, info, work / "metadata.log",
-             "Could not read audio metadata")
+        _run(["ffprobe", "-v", "error", *MEDIA_INPUT, "-show_entries", "format_tags", "-of", "json"],
+             status, info, work / "metadata.log", "Could not read audio metadata", input_file=job.input_path)
         tags = {key.lower(): value for key, value in json.loads(info.read_text(encoding="utf-8"))
                 .get("format", {}).get("tags", {}).items()}
         title = job.options.get("audio_title") or tags.get("title") or Path(job.name).stem

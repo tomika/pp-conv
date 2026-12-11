@@ -388,9 +388,6 @@ async function loadCapabilities() {
     .map((op) => '<option value="' + esc(op.id) + '">' + esc(OPERATION_LABELS[op.id] || op.id) + "</option>")
     .join("");
   select.value = state.caps.operations.some((op) => op.id === chosen) ? chosen : state.caps.operations[0].id;
-  const audioFormats = audioInputFormats();
-  $("#files").accept = ["image/*", ".pdf", ...audioFormats].join(",");
-  $(".drop-text strong").textContent = audioFormats.length ? "Choose pictures or audio files" : "Choose pictures";
   selectOperationForFiles();
   renderJobForm();
   if (state.settings) renderDefaultsForm(defaultsForm.read(true));
@@ -400,10 +397,6 @@ async function loadCapabilities() {
 // ------------------------------------------------------------------------------ conversion form
 
 let selectedFiles = [];
-
-function audioInputFormats() {
-  return state.caps?.operations.find((op) => op.id === AUDIO_OPERATION)?.input || [];
-}
 
 function audioOperation(id) {
   return id === AUDIO_OPERATION || id === SONG_OPERATION;
@@ -415,7 +408,12 @@ function defaultAudioOperation() {
 
 function isAudioFile(file) {
   const name = file.name.toLowerCase();
-  return audioInputFormats().some((suffix) => name.endsWith(suffix));
+  const operations = state.caps?.operations || [];
+  const audio = operations.find((op) => op.id === AUDIO_OPERATION)?.input || [];
+  if (/^(audio|video)\//i.test(file.type) || audio.some((suffix) => name.endsWith(suffix))) return true;
+  const pictures = operations.find((op) => op.id === "auto")?.input || [];
+  return !pictures.some((suffix) => name.endsWith(suffix)) &&
+    !/^(?:image\/|application\/pdf$)/i.test(file.type);
 }
 
 function selectOperationForFiles() {

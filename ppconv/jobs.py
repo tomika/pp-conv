@@ -316,8 +316,11 @@ class JobManager:
         if operation is None:
             raise JobError("unknown operation %r (choose from %s)" % (operation_id, ", ".join(self.operations)))
         if input_format not in operation.inputs:
-            raise JobError("%s cannot read this format (%s). Accepted: %s"
-                           % (operation_id, input_format or "unknown", " ".join(operation.inputs)), 415)
+            if operation.queue != "audio":
+                raise JobError("%s cannot read this format (%s). Accepted: %s"
+                               % (operation_id, input_format or "unknown", " ".join(operation.inputs)), 415)
+            # Keep the original display name and store an unrecognised upload under a safe path.
+            input_format = ".bin"
         if not data:
             raise JobError("no file received")
         if (self.routes.get(operation_id) or operation.queue) not in self.runners:

@@ -5,7 +5,7 @@ import sys
 import wave
 from pathlib import Path
 
-from .audio import AUDIO_DEMUXERS, _run
+from .audio import MEDIA_INPUT, _run
 
 RATE = 16000
 FRAME = 0.04
@@ -16,11 +16,10 @@ def separate(job, status, folder, model, duration):
     import numpy as np
 
     original, stem, output = (folder / name for name in ("stereo.wav", "vocals.wav", "vocals-16k.wav"))
-    _run(["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
-          "-f", AUDIO_DEMUXERS[job.input_format], "-i", str(job.input_path),
+    _run(["ffmpeg", "-nostdin", "-v", "error", *MEDIA_INPUT,
           "-map", "0:a:0", "-ac", "2", "-ar", "44100", str(original)],
          status, job.work_dir / "vocal-decode.txt", job.work_dir / "vocal-decode.log",
-         "Could not decode audio for vocal separation")
+         "Could not decode audio for vocal separation", input_file=job.input_path)
     _run([sys.executable, str(SEPARATOR), str(model), str(original), str(stem)],
          status, job.work_dir / "demucs.txt", job.work_dir / "demucs.log",
          "Demucs could not isolate the singing", timeout=max(180, 6 * duration))

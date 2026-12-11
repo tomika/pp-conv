@@ -15,6 +15,10 @@ third-party software, each under its own license.
 
 ## Downloaded by the image build (pinned by SHA-256 in packaging/deps.json)
 
+- [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6) (MIT), with its license
+  installed in `/opt/whisper/`. The Whisper Large v3 Turbo weights are downloaded separately at run time.
+- [audiojs beat detection](https://github.com/audiojs/beat), pinned by integrity in
+  `audio_tools/package-lock.json`. The packages include their licenses.
 - [NNLS Chroma / Chordino](https://github.com/c4dm/nnls-chroma) (GPL-2.0-or-later), by Matthias
   Mauch and Chris Cannam at the Centre for Digital Music, Queen Mary University of London.
   The unmodified `chordextract` runs as a separate program. Its exact source archive and license
@@ -45,6 +49,7 @@ third-party software, each under its own license.
   - NumPy: BSD 3-Clause License
   - Python: Python Software Foundation License
   - FFmpeg, libsndfile and the Vamp Host SDK are used by the audio conversion subprocesses.
+  - SciPy (BSD 3-Clause License) is used for audio signal processing.
 
 ## Vision models (not shipped)
 

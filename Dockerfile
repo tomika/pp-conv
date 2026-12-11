@@ -26,6 +26,9 @@ FROM node:22-bookworm-slim@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d502
 WORKDIR /musicxml
 COPY musicxml/package.json musicxml/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+WORKDIR /audio-tools
+COPY audio_tools/package.json audio_tools/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # Pinned downloads (packaging/deps.json, SHA-256 checked by fetch.py): Audiveris with its own
 # Java runtime, and the OCR data it reads titles, lyrics and chord names with.
@@ -40,17 +43,23 @@ RUN set -e; fetch="python3 /fetch/fetch.py --dest /tmp/dl"; mkdir -p /out/tessda
     done; \
     rm -rf /tmp/dl /out/deb
 
-FROM ${BASE} AS chordino
+FROM ${BASE} AS audio
 RUN apt-get update \
- && apt-get install -y --no-install-recommends g++ libboost-dev libsndfile1-dev vamp-plugin-sdk
+ && apt-get install -y --no-install-recommends cmake g++ make libboost-dev libsndfile1-dev vamp-plugin-sdk
 COPY packaging/deps.json packaging/fetch.py /fetch/
-RUN set -e; mkdir -p /out /src; \
-    cp "$(python3 /fetch/fetch.py --dest /tmp/dl chordino)" /out/source.tar.gz; \
-    tar -xf /out/source.tar.gz --strip-components=1 -C /src; \
+RUN set -e; mkdir -p /out/chordino /src; \
+    cp "$(python3 /fetch/fetch.py --dest /tmp/dl chordino)" /out/chordino/source.tar.gz; \
+    tar -xf /out/chordino/source.tar.gz --strip-components=1 -C /src; \
     cd /src; \
     g++ -D_VAMP_PLUGIN_IN_HOST_NAMESPACE -O2 -ffast-math chordextract.cpp Chordino.cpp \
-        NNLSBase.cpp chromamethods.cpp viterbi.cpp nnls.c -o /out/chordextract -lsndfile -lvamp-hostsdk -ldl; \
-    cp COPYING /out/COPYING
+        NNLSBase.cpp chromamethods.cpp viterbi.cpp nnls.c -o /out/chordino/chordextract -lsndfile -lvamp-hostsdk -ldl; \
+    cp COPYING /out/chordino/COPYING
+RUN set -e; mkdir -p /out/whisper /whisper; \
+    tar -xf "$(python3 /fetch/fetch.py --dest /tmp/dl whisper-cpp)" --strip-components=1 -C /whisper; \
+    cmake -S /whisper -B /whisper/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF; \
+    cmake --build /whisper/build --target whisper-cli -j 4; \
+    cp /whisper/build/bin/whisper-cli /whisper/LICENSE /out/whisper/
 
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
@@ -65,15 +74,17 @@ RUN apt-get update \
       tesseract-ocr tesseract-ocr-osd $(for l in $LANGUAGES; do echo tesseract-ocr-$l; done) \
       hunspell $(for l in $LANGUAGES; do case $l in hun) echo hunspell-hu;; eng) echo hunspell-en-us;; \
         deu) echo hunspell-de-de;; esac; done) \
-      fontconfig fonts-dejavu-core poppler-utils libatomic1 ffmpeg libsndfile1 libvamp-hostsdk3v5 \
+      fontconfig fonts-dejavu-core poppler-utils libatomic1 ffmpeg libsndfile1 libvamp-hostsdk3v5 python3-scipy \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=vulkan-graft /graft/ /app/
 COPY --from=downloads /out/audiveris /opt/audiveris
 COPY --from=downloads /out/tessdata /opt/tessdata
-COPY --from=chordino /out/ /opt/chordino/
+COPY --from=audio /out/ /opt/
 COPY --from=musicxml /usr/local/bin/node /usr/local/bin/node
 COPY --from=musicxml /usr/local/LICENSE /opt/pp-conv/musicxml/NODE-LICENSE
 COPY --from=musicxml /musicxml/node_modules /opt/pp-conv/musicxml/node_modules
+COPY --from=musicxml /audio-tools/node_modules /opt/pp-conv/audio_tools/node_modules
+COPY audio_tools /opt/pp-conv/audio_tools
 COPY musicxml /opt/pp-conv/musicxml
 COPY pic2chp_core /opt/pp-conv/pic2chp_core
 COPY pic2mxl_core /opt/pp-conv/pic2mxl_core

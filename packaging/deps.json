@@ -1,6 +1,17 @@
 {
   "_comment": "Third-party files the image build downloads, pinned by SHA-256 (packaging/fetch.py refuses anything that does not match). To upgrade, change url + sha256 together.",
   "artifacts": {
+    "whisper-cpp": {
+      "version": "1.9.6",
+      "license": "MIT",
+      "home": "https://github.com/ggml-org/whisper.cpp",
+      "files": {
+        "any": {
+          "url": "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.6",
+          "sha256": "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445"
+        }
+      }
+    },
     "chordino": {
       "version": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
       "license": "GPL-2.0-or-later",

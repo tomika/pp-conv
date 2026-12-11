@@ -33,10 +33,11 @@ MEDIA_FORMATS = {"image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg",
                  "image/gif": ".gif", "image/bmp": ".bmp", "image/x-ms-bmp": ".bmp", "image/tiff": ".tiff",
                  "image/webp": ".webp", "application/pdf": ".pdf", "audio/mpeg": ".mp3", "audio/mp3": ".mp3",
                  "audio/wav": ".wav", "audio/wave": ".wav", "audio/x-wav": ".wav", "audio/vnd.wave": ".wav",
-                 "audio/flac": ".flac", "audio/x-flac": ".flac"}
+                 "audio/flac": ".flac", "audio/x-flac": ".flac", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a"}
 FORMAT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                 ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff", ".webp": "image/webp",
-                ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac"}
+                ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac",
+                ".m4a": "audio/mp4"}
 QUIET = re.compile(r"^/(?:api/(?:status|health|jobs/[0-9a-f]+(?:/input)?|llm/log|models)|static/.*)?$")
 MAX_WAIT = 60.0
 
@@ -129,6 +130,8 @@ def sniff(data: bytes) -> Optional[str]:
         return ".wav"
     if data.startswith(b"fLaC"):
         return ".flac"
+    if data[4:12] == b"ftypM4A ":
+        return ".m4a"
     if data.startswith(b"ID3") or (len(data) >= 4 and data[0] == 0xff and data[1] & 0xe6 == 0xe2
                                    and data[1] & 0x18 != 0x08 and data[2] >> 4 not in (0, 15)
                                    and data[2] & 0x0c != 0x0c):

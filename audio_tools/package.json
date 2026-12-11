@@ -1,0 +1,8 @@
+{
+  "name": "pp-conv-audio-tools",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@audio/beat-detect": "1.1.0"
+  }
+}

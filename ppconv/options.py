@@ -22,7 +22,7 @@ from pic2mxl_core import engine as mxl_engine
 
 CHORD_OPERATIONS = ("chords", "chords-split")
 SCORE_OPERATIONS = ("score",)
-AUDIO_OPERATIONS = ("audio-chords",)
+AUDIO_OPERATIONS = ("audio-chords", "audio-song")
 ALL_OPERATIONS = CHORD_OPERATIONS + SCORE_OPERATIONS + AUDIO_OPERATIONS
 # Switches that decide how llama-server runs: a different value loads the model again.
 SERVER_SCOPE = {"model", "quant", "hf", "device", "threads", "ctx", "server_args"}
@@ -95,7 +95,8 @@ def _chord_options() -> List[Option]:
     found = []
     for spec in chp_options.SPECS:
         values = spec.choices_values() if spec.strict else None
-        found.append(Option(spec.id, spec.kind, spec.label, spec.description, spec.group, CHORD_OPERATIONS,
+        operations = CHORD_OPERATIONS + ("audio-song",) if spec.id == "offline" else CHORD_OPERATIONS
+        found.append(Option(spec.id, spec.kind, spec.label, spec.description, spec.group, operations,
                             default=spec.default, minimum=spec.minimum, maximum=spec.maximum, values=values,
                             advanced=spec.advanced, check=TEXT_CHECKS.get(spec.id), when=spec.when))
     found += [
@@ -121,6 +122,17 @@ SCORE_OPTIONS = [
 AUDIO_OPTIONS = [
     Option("audio_lyrics", "text", "Lyrics", "Paste plain lyrics or timestamped LRC text",
            "Audio", AUDIO_OPERATIONS, multiline=True, max_length=40000, request_only=True),
+    Option("audio_language", "text", "Singing language", "Whisper language code, e.g. hu, en or auto",
+           "Audio", ("audio-song",), default="hu",
+           check=lambda value: None if re.fullmatch(r"(?:auto|[a-z]{2,3})", value) else "use a Whisper language code"),
+    Option("audio_chord_system", "choice", "Chord notation", "G uses H and B, S uses B and Bb",
+           "Audio", ("audio-song",), default="G", values=("G", "S")),
+    Option("audio_time", "choice", "Time signature", "Estimate or specify the time signature",
+           "Audio", ("audio-song",), default="auto", values=("auto", "3/4", "4/4"), advanced=True),
+    Option("audio_title", "text", "Title", "Override the title from the audio file",
+           "Audio", ("audio-song",), request_only=True, advanced=True),
+    Option("audio_composer", "text", "Composer", "Override the composer from the audio file",
+           "Audio", ("audio-song",), request_only=True, advanced=True),
 ]
 COMMON_OPTIONS = [
     Option("keep", "flag", "Keep files", "Keep the intermediate files", "Diagnostics", ALL_OPERATIONS,
@@ -285,7 +297,7 @@ def describe(catalogue: Mapping, installed: Mapping[str, List[str]], backends: O
         entry["operations"] = list(option.operations)
         if option.request_only:
             entry["requestOnly"] = True
-        else:
+        elif any(op in CHORD_OPERATIONS + SCORE_OPERATIONS for op in option.operations):
             entry["operations"].insert(0, "auto")  # auto: when the picture needs it
         entry["scope"] = option.scope
         result.append(entry)

@@ -7,12 +7,14 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
 const AUDIO_OPERATION = "audio-chords";
+const SONG_OPERATION = "audio-song";
 const OPERATION_LABELS = {
   auto: "Automatic (.chp, .zip or .mxl)",
   chords: "Chords → ChordPro (.chp)",
   "chords-split": "Chords, one file per song (.zip)",
   score: "Sheet music → MusicXML (.mxl)",
-  "audio-chords": "Audio → ChordPro (.chp)",
+  "audio-chords": "Audio → chords (.chp)",
+  "audio-song": "Audio → lyrics and chords (.chp)",
 };
 const STAGE_LABELS = {
   queued: "waiting", starting: "starting", detect: "looking at the picture", plan: "planning", "download-model": "downloading the model",
@@ -21,6 +23,7 @@ const STAGE_LABELS = {
   "find-score-excerpts": "looking for score excerpts", "place-score-excerpts": "placing score excerpts",
   "finalize-chords": "finalising chord text", "score-excerpts-start": "preparing a score excerpt",
   "decode-audio": "decoding audio", "recognize-audio-chords": "recognising chords",
+  "prepare-vocals": "preparing the singing audio", "recognize-singing": "recognising the lyrics",
   "score-excerpts-audiveris-export": "exporting the excerpt to MusicXML",
   "score-excerpts-abc": "converting the excerpt to ABC", "score-excerpts-done": "score excerpt converted",
   "score-excerpts-failed": "score excerpt skipped",
@@ -347,10 +350,12 @@ function engineSections(options) {
   const concrete = (o) => o.operations.filter((op) => op !== "auto");
   const chord = options.filter((o) => concrete(o).every((op) => op.startsWith("chords")));
   const score = options.filter((o) => concrete(o).every((op) => op === "score"));
-  const common = options.filter((o) => !chord.includes(o) && !score.includes(o));
+  const audio = options.filter((o) => concrete(o).every(audioOperation));
+  const common = options.filter((o) => !chord.includes(o) && !score.includes(o) && !audio.includes(o));
   return [
     { title: "Song sheets (pic2chp: chords, chords-split)", options: chord },
     { title: "Sheet music (pic2mxl: score)", options: score },
+    { title: "Audio", options: audio },
     { title: "All conversions", options: common },
   ];
 }
@@ -376,7 +381,8 @@ async function loadCapabilities() {
   state.caps = await api("/api/capabilities");
   $("#version").textContent = "v" + state.caps.version;
   const select = $("#operation");
-  const chosen = select.value || localStorage.getItem("ppconv-operation") || state.caps.defaultOperation || "auto";
+  const saved = localStorage.getItem("ppconv-operation");
+  const chosen = select.value || (!audioOperation(saved) && saved) || state.caps.defaultOperation || "auto";
   select.innerHTML = state.caps.operations
     .map((op) => '<option value="' + esc(op.id) + '">' + esc(OPERATION_LABELS[op.id] || op.id) + "</option>")
     .join("");
@@ -398,6 +404,14 @@ function audioInputFormats() {
   return state.caps?.operations.find((op) => op.id === AUDIO_OPERATION)?.input || [];
 }
 
+function audioOperation(id) {
+  return id === AUDIO_OPERATION || id === SONG_OPERATION;
+}
+
+function defaultAudioOperation() {
+  return state.caps?.operations.some((op) => op.id === SONG_OPERATION) ? SONG_OPERATION : AUDIO_OPERATION;
+}
+
 function isAudioFile(file) {
   const name = file.name.toLowerCase();
   return audioInputFormats().some((suffix) => name.endsWith(suffix));
@@ -407,8 +421,8 @@ function selectOperationForFiles() {
   if (!state.caps || !selectedFiles.length) return;
   const select = $("#operation");
   if (selectedFiles.every(isAudioFile)) {
-    select.value = AUDIO_OPERATION;
-  } else if (select.value === AUDIO_OPERATION) {
+    if (!audioOperation(select.value)) select.value = defaultAudioOperation();
+  } else if (audioOperation(select.value)) {
     select.value = state.caps.defaultOperation || "auto";
   }
 }
@@ -441,7 +455,8 @@ drop.addEventListener("drop", (event) => {
   chooseFiles(event.dataTransfer.files);
 });
 $("#operation").addEventListener("change", () => {
-  localStorage.setItem("ppconv-operation", $("#operation").value);
+  const operation = $("#operation").value;
+  if (!audioOperation(operation)) localStorage.setItem("ppconv-operation", operation);
   renderJobForm();
 });
 $("#show-advanced-job").addEventListener("change", (event) => jobForm.setAdvanced(event.target.checked));
@@ -451,13 +466,14 @@ $("#convert-form").addEventListener(
   guard(async (event) => {
     event.preventDefault();
     const operation = $("#operation").value;
-    const pictureOperation = operation === AUDIO_OPERATION ? "auto" : operation;
+    const pictureOperation = audioOperation(operation) ? "auto" : operation;
+    const soundOperation = audioOperation(operation) ? operation : defaultAudioOperation();
     const options = jobForm.read();
     const button = $("#convert-button");
     button.disabled = true;
     try {
       for (const file of selectedFiles) {
-        const fileOperation = isAudioFile(file) ? AUDIO_OPERATION : pictureOperation;
+        const fileOperation = isAudioFile(file) ? soundOperation : pictureOperation;
         const fileOptions = Object.fromEntries(optionsFor(fileOperation)
           .filter(({ id }) => Object.hasOwn(options, id)).map(({ id }) => [id, options[id]]));
         const form = new FormData();

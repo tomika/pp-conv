@@ -15,7 +15,8 @@ wslc; there are no native builds).
 | `chords` | photo, scan or screenshot of lyrics with chords, or a PDF of them (up to 12 pages) | ChordPro page (`.chp`) |
 | `chords-split` | the same, a page (or PDF) with several songs | ZIP, one `.chp` per song |
 | `score` | sheet music picture or PDF | compressed MusicXML (`.mxl`) |
-| `audio-chords` | MP3, WAV or FLAC recording, up to 15 minutes | ChordPro chord grid (`.chp`) |
+| `audio-song` | MP3, WAV, FLAC or M4A recording, up to 15 minutes | ChordPro draft with lyrics, chords and instrumental grids (`.chp`) |
+| `audio-chords` | The same audio formats | ChordPro chord grid (`.chp`) |
 
 Reading a song sheet needs a vision model, and starting llama-server with a model takes from
 seconds to minutes. The service keeps **one llama-server running** between requests; it is
@@ -86,21 +87,28 @@ The Models page measures the GPU memory and the system memory and recommends the
 and quantization that fits (the `recommend` list of [models.json](pic2chp_core/models.json)).
 Any other GGUF vision model of Hugging Face can be added there too.
 
-## Audio chord conversion
+## Audio song conversion
 
-Choose or drop a recording on the Jobs page, or submit the `audio-chords` operation. FFmpeg decodes
-the recording and Chordino finds chord changes on the CPU. The chord grid lists these changes in
-order. It can include empty cells for gaps, and its rows group changes for readability. Use **Keep
-files** to get `chords.json` with start and end times in seconds and `null` for spans without a chord.
+Choose or drop a recording on the Jobs page to select **Audio → lyrics and chords**, or submit
+`audio-song` over REST. Chordino estimates the harmony. The CPU build of `whisper.cpp` compares
+a continuous transcript to overlapping windows with stereo centre enhancement. The writer places
+chords in the lyrics and writes instrumental sections as grids. Review the words, chord names and
+section boundaries against the recording. The syllable start times are estimated within words.
 
-The optional `audio_lyrics` job switch takes plain lyrics or LRC text. Plain lyrics appear below
-the grid. LRC line timestamps add the current chord at each line start. Enhanced LRC word timestamps
-can also place chords inside lines. Supply the timing for the recording you upload. If the lyric
-timings are incomplete or outside the recording, the result includes the lyrics below the grid and
-the job log explains the fallback.
+The first singing job downloads the 574 MB Whisper Large v3 Turbo model into `/data/models`. You
+can also put `ggml-large-v3-turbo-q5_0.bin` in `/import` to use a verified local copy. Enable
+**Offline** to limit the job to local model files. The default singing language is Hungarian.
+Use the optional `audio_lyrics` switch to align known lyrics to the recognised words. With valid
+LRC timestamps, the service places chords directly at the supplied times. The title and composer
+come from the audio tags or the optional overrides. If the metre estimate is weak, supply a time
+signature in the advanced options. The audio song uses German/Hungarian chord names by default.
+
+**Audio → chords** selects the CPU chord-only route. Plain lyrics in this route appear below the
+grid. **Keep files** includes `chords.json` with chord start/end times and, for the full song,
+`beats.json` and the timestamped singing analysis when available.
 
 ```sh
-curl -F file=@song.mp3 -F operation=audio-chords http://127.0.0.1:8787/api/convert -o song.chp
+curl -F file=@song.mp3 -F operation=audio-song http://127.0.0.1:8787/api/convert -o song.chp
 curl -F file=@song.flac -F operation=audio-chords \
      -F 'options={"keep":true,"audio_lyrics":"[00:02.30]First line\n[00:07.10]Second line"}' \
      http://127.0.0.1:8787/api/convert -o song.chp

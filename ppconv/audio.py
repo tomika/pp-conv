@@ -15,7 +15,8 @@ from pic2chp_core import chordpro
 from .jobs import Job, JobStatus
 from .util import tail, write_json
 
-AUDIO_INPUTS = (".mp3", ".wav", ".flac")
+AUDIO_DEMUXERS = {".mp3": "mp3", ".wav": "wav", ".flac": "flac", ".m4a": "mov"}
+AUDIO_INPUTS = tuple(AUDIO_DEMUXERS)
 SAMPLE_RATE = 44100
 MAX_SECONDS = 15 * 60
 CHORDINO = "/opt/chordino/chordextract"
@@ -39,9 +40,10 @@ class TimedLyric(NamedTuple):
     word_shift: float
 
 
-def _run(args: Sequence[str], status: JobStatus, output: Path, errors: Path, message: str) -> None:
+def _run(args: Sequence[str], status: JobStatus, output: Path, errors: Path, message: str,
+         timeout: float = 180) -> None:
     """Keep the worker cancellable and reap the child before releasing the audio queue."""
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + timeout
     with output.open("wb") as out, errors.open("wb") as err:
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=err) as process:
             try:
@@ -156,10 +158,13 @@ def make_chart(title: str, changes: Sequence[Change], duration: float, lyrics: s
 
 
 class AudioRunner:
+    def __init__(self, song=None):
+        self.song = song
+
     def _recognize(self, job: Job, status: JobStatus, decoded: Path) -> Tuple[List[Change], float]:
         work = job.work_dir
         _run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
-              "-protocol_whitelist", "file", "-f", job.input_format[1:], "-i", str(job.input_path),
+              "-protocol_whitelist", "file", "-f", AUDIO_DEMUXERS[job.input_format], "-i", str(job.input_path),
               "-map", "0:a:0", "-t", str(MAX_SECONDS + 1), "-ac", "1", "-ar", str(SAMPLE_RATE),
               "-c:a", "pcm_s16le", str(decoded)], status, work / "ffmpeg.stdout.log", work / "ffmpeg.log",
              "Could not decode the audio")
@@ -178,16 +183,22 @@ class AudioRunner:
     def __call__(self, job: Job, status: JobStatus) -> bytes:
         status.report(5, "decode-audio")
         with TemporaryDirectory(dir=job.folder) as temp:
-            changes, duration = self._recognize(job, status, Path(temp) / "audio.wav")
+            decoded = Path(temp) / "audio.wav"
+            changes, duration = self._recognize(job, status, decoded)
+            if job.operation.id == "audio-song":
+                result = self.song(job, status, decoded, changes, duration)
+            else:
+                result = None
         status.log("Chordino found %d chord segments" % sum(bool(change.chord) for change in changes))
         if job.options.get("keep"):
             write_json(job.work_dir / "chords.json", {"duration": duration, "segments": [
                 {"start": change.time, "end": changes[index + 1].time if index + 1 < len(changes) else duration,
                  "chord": change.chord or None} for index, change in enumerate(changes)]})
-        lyrics = job.options.get("audio_lyrics") or ""
-        chart, aligned = make_chart(Path(job.name).stem, changes, duration, lyrics)
-        if lyrics:
-            status.log("Placed chords using the supplied lyric timestamps" if aligned
-                       else "Kept the lyrics below the chord grid because usable timestamps were missing")
+        if result is None:
+            lyrics = job.options.get("audio_lyrics") or ""
+            result, aligned = make_chart(Path(job.name).stem, changes, duration, lyrics)
+            if lyrics:
+                status.log("Placed chords using the supplied lyric timestamps" if aligned
+                           else "Kept the lyrics below the chord grid because usable timestamps were missing")
         status.report(98, "write")
-        return chart.encode("utf-8")
+        return result.encode("utf-8")

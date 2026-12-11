@@ -23,8 +23,15 @@ const STAGE_LABELS = {
   "find-score-excerpts": "looking for score excerpts", "place-score-excerpts": "placing score excerpts",
   "finalize-chords": "finalising chord text", "score-excerpts-start": "preparing a score excerpt",
   "decode-audio": "decoding audio", "recognize-audio-chords": "recognising chords",
-  "prepare-vocals": "preparing the singing audio", "recognize-singing": "recognising the lyrics",
-  "separate-vocals": "separating the singing", "review-lyrics": "reviewing uncertain lyrics",
+  "read-audio-tags": "reading audio metadata", "detect-beats": "detecting tempo and beats",
+  "prepare-vocals": "preparing the singing audio", "find-vocal-regions": "finding where the singing starts and stops",
+  "prepare-vocal-clips": "preparing audio clips", "separate-vocals": "separating the singing",
+  "import-audio-model": "copying the audio model", "download-audio-model": "downloading the audio model",
+  "load-whisper": "loading Whisper", "recognize-singing": "Whisper is transcribing the full recording",
+  "recognize-vocal-clips": "Whisper is transcribing the clips",
+  "prepare-lyric-review": "preparing uncertain lyrics for review", "transfer-lyric-model": "transferring the Qwen model",
+  "load-lyric-model": "waiting for Qwen", "review-lyrics": "reviewing uncertain lyrics with Qwen",
+  "align-lyrics": "aligning lyrics and chords",
   "score-excerpts-audiveris-export": "exporting the excerpt to MusicXML",
   "score-excerpts-abc": "converting the excerpt to ABC", "score-excerpts-done": "score excerpt converted",
   "score-excerpts-failed": "score excerpt skipped",
@@ -503,7 +510,7 @@ function jobElement(job) {
     '<div class="job-row">' +
     '<div class="thumb">' + (showable ? '<img alt="" loading="lazy" src="' + esc(withToken("/api/jobs/" + job.id + "/input")) + '">' : esc(pictureFormat.toUpperCase() || "?")) + "</div>" +
     '<div><div class="job-name"></div><div class="job-meta"><span class="chip op"></span><span class="src"></span></div></div>' +
-    '<div><div><span class="state"></span> <span class="hint stage"></span></div><div class="progress"><div></div></div><div class="last-log"></div><div class="error-text"></div></div>' +
+    '<div><div><span class="state"></span> <span class="hint stage"></span></div><div class="progress" role="progressbar" aria-label="Conversion progress"><div></div></div><div class="last-log"></div><div class="error-text"></div></div>' +
     '<div class="when"></div>' +
     '<div class="job-actions">' +
     '<a class="button-link result" target="_blank">Result</a>' +
@@ -548,10 +555,18 @@ function updateJob(element, job) {
   stateEl.textContent = stateText;
   let stage = STAGE_LABELS[job.stage] ??
     (job.stage.startsWith("score-excerpts-audiveris-") ? "recognising a score excerpt" : job.stage);
+  const audio = audioOperation(job.operation);
   if (job.state === "queued" && job.position) stage = "#" + job.position + " in line";
-  if (job.state === "running") stage = (stage ? stage + " · " : "") + job.percent + "%";
+  if (job.state === "running") {
+    stage = [stage, job.stageDetail, job.percent + (audio ? "% overall" : "%")].filter(Boolean).join(" · ");
+  }
   $(".stage", element).textContent = stage;
-  $(".progress > div", element).style.width = (job.state === "queued" ? 0 : job.percent) + "%";
+  const progress = $(".progress", element);
+  const percent = job.state === "queued" ? 0 : job.percent;
+  progress.classList.toggle("indeterminate", audio && job.state === "running" && !job.stageDetail);
+  progress.setAttribute("aria-valuenow", percent);
+  progress.setAttribute("aria-valuetext", stage || stateText);
+  progress.firstElementChild.style.width = percent + "%";
   $(".last-log", element).textContent = job.state === "failed" ? "" : job.lastLog || "";
   $(".error-text", element).textContent = job.state === "failed" ? job.error : "";
   const result = $(".result", element);

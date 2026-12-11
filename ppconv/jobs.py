@@ -84,6 +84,7 @@ class Job:
         self.state = "queued"  # queued | running | done | failed | cancelled
         self.percent = 0
         self.stage = "queued"
+        self.stage_detail = ""
         self.error = ""
         self.created = time.time()
         self.started: Optional[float] = None
@@ -134,6 +135,8 @@ class Job:
             data["log"] = [{"time": t, "message": m} for t, m in log]
             data["options"] = self.options
             data["files"] = self.files()
+        if self.state == "running" and self.stage_detail:
+            data["stageDetail"] = self.stage_detail
         return data
 
 
@@ -158,12 +161,13 @@ class JobStatus:
         if self.job.cancel_event.is_set():
             raise Cancelled()
 
-    def report(self, percent: int, stage: str) -> None:
+    def report(self, percent: int, stage: str, *, detail: str = "") -> None:
         self.check()
         percent = max(self.job.percent, min(99, int(percent)))
-        if (percent, stage) != (self.job.percent, self.job.stage):
-            self.job.percent, self.job.stage = percent, stage
-            if self._throttle():
+        if (percent, stage, detail) != (self.job.percent, self.job.stage, self.job.stage_detail):
+            stage_changed = stage != self.job.stage
+            self.job.percent, self.job.stage, self.job.stage_detail = percent, stage, detail
+            if self._throttle() or stage_changed:
                 self.changed(self.job)
 
     def log(self, message: str) -> None:

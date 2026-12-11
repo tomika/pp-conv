@@ -353,7 +353,7 @@ class ModelStore:
             task.finished_event.set()
             self.changes.bump()
 
-    def ensure(self, model: str, quant: str, *, offline: bool, status) -> List[Path]:
+    def ensure(self, model: str, quant: str, *, offline: bool, status, transfer=None) -> List[Path]:
         """The cache paths of a preset for a job, downloading it first when needed.
 
         ``status`` gets ``report``/``log`` calls and raises Cancelled when the job is cancelled;
@@ -370,7 +370,10 @@ class ModelStore:
                 model, quant, "copying" if all(self.local_source(f) for f in missing) else "downloading",
                 sum(f.size for f in missing) / 1e9))
             while not task.finished_event.wait(0.5):
-                status.report(3 + int(8 * task.fraction), "download-model")
+                if transfer:
+                    transfer(task.done, task.total)
+                else:
+                    status.report(3 + int(8 * task.fraction), "download-model")
             if task.state != "done":
                 raise ModelError("%s:%s could not be installed: %s" % (model, quant, task.error or task.state))
         return [self.path(f) for f in files]

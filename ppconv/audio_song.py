@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Sequence, Tuple
 
 from . import audio_vocals
-from .audio import MEDIA_INPUT, Change, _LITERAL, _lyrics_rows, _run, make_chart
+from .audio import MEDIA_INPUT, Change, _LITERAL, _audio_time, _lyrics_rows, _run, _transfer_detail, make_chart
 from .jobs import Job, JobStatus
 from .models import ModelError, ModelFile, ModelStore, copy_verified
 from .util import write_json
@@ -365,7 +365,7 @@ def song_chart(metadata: dict, changes: Sequence[Change], rhythm: Rhythm, lines:
     return "\n".join(result) + "\n"
 
 
-def _enhance(job: Job, status: JobStatus, folder: Path):
+def _enhance(job: Job, status: JobStatus, folder: Path, low: int, high: int):
     """Keep the centre of the stereo recording and band-limit it for the singing recognizer."""
     import numpy as np
     from scipy import ndimage, signal
@@ -381,6 +381,7 @@ def _enhance(job: Job, status: JobStatus, folder: Path):
     # Work in blocks with overlap so large recordings don't require a track-length STFT.
     pcm = np.empty_like(mid)
     block, pad = RATE * 30, RATE // 4
+    status.report(low, "prepare-vocals")
     sos = signal.butter(5, (145, 5200), btype="bandpass", fs=RATE, output="sos")
     for start in range(0, len(mid), block):
         status.check()
@@ -397,7 +398,42 @@ def _enhance(job: Job, status: JobStatus, folder: Path):
         sample = signal.sosfiltfilt(sos, sample)
         end = min(start + block, len(mid))
         pcm[start:end] = sample[start - lo:end - lo]
+        status.report(low + (high - low) * end // len(mid), "prepare-vocals",
+                      detail=f"{_audio_time(end / RATE)} / {_audio_time(len(mid) / RATE)}")
     return (pcm * (0.97 * 32767 / max(0.02, np.max(np.abs(pcm))))).astype("<i2")
+
+
+class _WhisperProgress:
+    """Track whisper-cli's first pass and the ordered overlapping clip inputs."""
+
+    def __init__(self, status: JobStatus, low: int, duration: float, clips: int):
+        self.status = status
+        self.low = low
+        self.duration = duration
+        self.clips = clips
+        # Each short clip needs one encoder pass. Estimate the full mix's share in 30-second blocks.
+        full_passes = max(1, math.ceil(duration / 30))
+        self.split = low + round((88 - low) * full_passes / (full_passes + clips))
+        self.index = -1
+
+    def __call__(self, line: str) -> None:
+        if line.startswith("main: processing '"):
+            self.index += 1
+            progress = 0
+        elif line.startswith("output_json: saving output to "):
+            progress = 100
+        elif match := re.fullmatch(r"whisper_print_progress_callback: progress =\s*(\d+)%", line):
+            progress = min(100, int(match[1]))
+        else:
+            return
+        if self.index == 0:
+            completed = _audio_time(self.duration * progress / 100)
+            self.status.report(self.low + (self.split - self.low) * progress // 100, "recognize-singing",
+                               detail=f"{completed} / {_audio_time(self.duration)}")
+        elif 1 <= self.index <= self.clips:
+            fraction = (self.index - 1 + progress / 100) / self.clips
+            self.status.report(self.split + int((88 - self.split) * fraction), "recognize-vocal-clips",
+                               detail=f"Clip {self.index} / {self.clips} · {progress}%")
 
 
 class SongRunner:
@@ -405,7 +441,7 @@ class SongRunner:
         self.models = models
         self.review = review
 
-    def _model_file(self, preset, item, job: Job, status: JobStatus) -> Path:
+    def _model_file(self, preset, item, job: Job, status: JobStatus, low: int, high: int) -> Path:
         file = ModelFile(preset["hf"], preset["revision"], item["name"], item["size"], item["sha256"])
         path = self.models.path(file)
         if self.models.in_cache(file):
@@ -414,10 +450,13 @@ class SongRunner:
         if not source and job.options.get("offline"):
             raise ModelError(f"{file.name} is missing and model downloads are disabled")
         status.log("%s %s" % ("Copying" if source else "Downloading", file.name))
+        stage = "import-audio-model" if source else "download-audio-model"
 
         def progress(done, total):
-            status.report(40 + int(12 * done / max(total, 1)), "download-model")
+            status.report(low + (high - low) * done // max(total, 1), stage,
+                          detail=f"{file.name} · {_transfer_detail(done, total)}")
 
+        progress(0, file.size)
         if source:
             copy_verified(source, file, path, progress)
         else:
@@ -428,18 +467,19 @@ class SongRunner:
         import numpy as np
 
         preset = self.models.catalogue["audio"]
-        model = self._model_file(preset, preset, job, status)
-        status.report(55, "prepare-vocals")
+        model = self._model_file(preset, preset, job, status, 11, 17)
+        status.report(18, "prepare-vocals")
         whole = folder / "song.wav"
         _run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(folder / "audio.wav"), "-ar", str(RATE), str(whole)],
              status, job.work_dir / "speech-resample.txt", job.work_dir / "speech-resample.log",
              "Could not resample the song")
         vocals = []
-        if job.options.get("audio_vocal_filter"):
+        use_separator = job.options.get("audio_vocal_filter")
+        if use_separator:
             try:
                 preset = self.models.catalogue["audio_vocals"]
-                graph, _ = [self._model_file(preset, item, job, status) for item in preset["files"]]
-                status.report(57, "separate-vocals")
+                graph, _ = [self._model_file(preset, item, job, status, 19, 23) for item in preset["files"]]
+                status.report(23, "prepare-vocals")
                 pcm = audio_vocals.separate(job, status, folder, graph, duration)
                 with wave.open(str(whole), "rb") as wav:
                     mix = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
@@ -449,7 +489,9 @@ class SongRunner:
             except (ModelError, OSError, RuntimeError) as exc:
                 status.log(f"Vocal separation skipped: {exc}")
         if not vocals:
-            pcm = _enhance(job, status, folder)
+            pcm = _enhance(job, status, folder, 41 if use_separator else 18, 43 if use_separator else 23)
+        whisper_start = 45 if use_separator else 25
+        status.report(whisper_start - 1, "prepare-vocal-clips")
         windows = []
         for start, end in vocals or [(0, len(pcm) / RATE)]:
             limit = round(end * RATE)
@@ -466,13 +508,14 @@ class SongRunner:
                     break
         language = job.options["audio_language"]
         args = [WHISPER, "-m", str(model), "-l", language, "-t", str(min(8, os.cpu_count() or 1)),
-                "-ojf", "-mc", "0", "-nfa", "-dtw", "large.v3.turbo"]
+                "-ojf", "-mc", "0", "-nfa", "-dtw", "large.v3.turbo", "-pp"]
         args.extend(("-f", str(whole)))
         for _, _, path in windows:
             args.extend(("-f", str(path)))
-        status.report(65, "recognize-singing")
+        status.report(whisper_start, "load-whisper")
         _run(args, status, job.work_dir / "whisper.txt", job.work_dir / "whisper.log", "Whisper could not read the singing",
-             timeout=max(240, 6 * duration))
+             timeout=max(240, 6 * duration), on_progress=_WhisperProgress(status, whisper_start, duration, len(windows)))
+        status.report(89, "align-lyrics")
         continuous = json.loads(whole.with_suffix(".wav.json").read_text(encoding="utf-8"))
         pieces, languages = [], []
         for start, end, path in windows:
@@ -496,11 +539,13 @@ class SongRunner:
         work = job.work_dir
         folder = decoded.parent
         info, beat_file = folder / "tags.json", work / "beats.json"
+        status.report(8, "read-audio-tags")
         _run(["ffprobe", "-v", "error", *MEDIA_INPUT, "-show_entries", "format_tags", "-of", "json"],
              status, info, work / "metadata.log", "Could not read audio metadata", input_file=job.input_path)
         tags = {key.lower(): value for key, value in json.loads(info.read_text(encoding="utf-8"))
                 .get("format", {}).get("tags", {}).items()}
         title = job.options.get("audio_title") or tags.get("title") or Path(job.name).stem
+        status.report(10, "detect-beats")
         _run(["node", str(BEAT_TOOL), str(decoded)], status, beat_file, work / "beat.log", "Could not estimate the beat")
         rhythm = _read_rhythm(json.loads(beat_file.read_text(encoding="utf-8")), changes, job.options["audio_time"])
         supplied = job.options.get("audio_lyrics") or ""
@@ -512,6 +557,7 @@ class SongRunner:
                     "artist": tags.get("artist"), "key": _label(key, system), "tempo": rhythm.bpm,
                     "time": f"{rhythm.meter}/4" if rhythm.meter else "", "language": language if language != "auto" else ""}
         if timed and all(0 <= row.time < duration for row in timed):
+            status.report(96, "align-lyrics")
             labeled = [Change(change.time, _label(change.chord, system)) for change in changes]
             chart, _ = make_chart(title, labeled, duration, supplied)
             status.log("Placed chords using the supplied lyric timestamps")
@@ -524,6 +570,7 @@ class SongRunner:
         review = []
         if not reference and job.options.get("audio_lyric_review") and self.review:
             words, review = self.review(job, status, transcript)
+        status.report(97, "align-lyrics")
         lines = reference or _lines(words, rhythm)
         status.log("Whisper found %d words. Check the lyrics and chord placement against the recording." % len(words))
         metadata["language"] = language if language != "auto" else ""

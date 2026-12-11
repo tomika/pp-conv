@@ -97,6 +97,10 @@ a continuous transcript to overlapping windows with stereo centre enhancement. T
 chords in the lyrics and writes instrumental sections as grids. Review the words, chord names and
 section boundaries against the recording. The syllable start times are estimated within words.
 
+The Jobs page shows the current audio stage and the work reported by each tool, such as completed
+Demucs chunks and the current Whisper clip. The overall percentage is an estimate. Running jobs
+with a stage counter also expose its current text as `stageDetail` in the REST API.
+
 The first singing job downloads the 574 MB Whisper Large v3 Turbo model into `/data/models`. You
 can also put `ggml-large-v3-turbo-q5_0.bin` in `/import` to use a verified local copy. Enable
 **Offline** to limit the job to local model files. The default singing language is Hungarian.

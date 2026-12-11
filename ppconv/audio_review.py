@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from pic2chp_core import llm
 
+from .audio import _transfer_detail
 from .audio_song import UNCERTAIN, Word, _nearest, _norm_word
 from .models import ModelError
 
@@ -100,7 +101,7 @@ class LyricReviewer:
         if not choices:
             status.log("No uncertain words had a time-aligned Whisper alternative.")
             return words, []
-        status.report(86, "review-lyrics")
+        status.report(90, "prepare-lyric-review", detail=f"{len(choices)} candidates")
         try:
             selected = self._review(job, status, transcript.language, choices)
         except (ModelError, llm.ServerError, OSError, ValueError, KeyError) as exc:
@@ -121,27 +122,42 @@ class LyricReviewer:
     def _review(self, job, status, language, choices):
         runner = self.chord_runner
         plan = runner.plan({"model": "qwen35-9b", "quant": "Q8_0", "offline": job.options.get("offline")}, "chords")
-        paths = self.models.ensure(plan.preset, plan.model["quant"], offline=bool(plan.args.offline), status=status)
+
+        def transfer(done, total):
+            status.report(90 + 2 * done // max(1, total), "transfer-lyric-model", detail=_transfer_detail(done, total))
+
+        paths = self.models.ensure(plan.preset, plan.model["quant"], offline=bool(plan.args.offline), status=status,
+                                   transfer=transfer)
         spec = runner.spec(plan, paths)
-        status.report(88, "review-lyrics")
+        status.report(92, "load-lyric-model")
         status.log(f"Reviewing lyrics with {spec.label} on {spec.device_label or 'the CPU'}")
         server = runner.llm.acquire(spec, cancelled=status.cancelled)
         selected = set()
         try:
+            batch_count = (len(choices) + BATCH_SIZE - 1) // BATCH_SIZE
             for start in range(0, len(choices), BATCH_SIZE):
                 group = choices[start:start + BATCH_SIZE]
                 entries = [{"id": i, "before": choice.context, "after": choice.alternative_context,
                             "alternative_confidence": [round(word.score, 2) for word in choice.words]}
                            for i, choice in enumerate(group, start)]
                 prompt = json.dumps({"language": language, "candidates": entries}, ensure_ascii=False)
+                batch = f"Batch {start // BATCH_SIZE + 1} / {batch_count}"
+                percent = 93 + 3 * start // len(choices)
+                status.report(percent, "review-lyrics", detail=batch)
+
+                def progress(phase, completed, total):
+                    tokens = f"{completed} / {total} input tokens" if phase == "prompt" else f"{completed} tokens generated"
+                    status.report(percent, "review-lyrics", detail=f"{batch} · {tokens}")
+
                 reply = server.chat(None, prompt, system=SYSTEM, schema=SCHEMA, max_tokens=128, timeout=120,
-                                    progress=lambda *_: status.check())
+                                    progress=progress)
                 decided = json.loads(reply["text"])["replace"]
                 if (not isinstance(decided, list) or not all(type(i) is int and start <= i < start + len(group)
                                                              for i in decided)):
                     raise ValueError("the response included an invalid lyric candidate ID")
                 selected.update(decided)
-                status.report(88 + 7 * (start + len(group)) // len(choices), "review-lyrics")
+                done = start + len(group)
+                status.report(93 + 3 * done // len(choices), "review-lyrics", detail=f"{done} / {len(choices)} candidates reviewed")
         finally:
             runner.llm.release()
         return selected

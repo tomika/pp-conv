@@ -163,6 +163,15 @@ select:focus, input:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .state.cancelled { color: var(--warn); }
 .progress { height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; margin: 4px 0 3px; }
 .progress > div { height: 100%; background: var(--run); transition: width .4s; }
+.progress.indeterminate { position: relative; }
+.progress.indeterminate::after {
+  content: ""; position: absolute; top: 0; left: 0; width: 20%; height: 100%;
+  background: var(--run); opacity: .48; animation: progress-running 1.8s ease-in-out infinite;
+}
+@keyframes progress-running { from { transform: translateX(-100%); } to { transform: translateX(500%); } }
+@media (prefers-reduced-motion: reduce) {
+  .progress.indeterminate::after { animation: none; left: 40%; }
+}
 .job.done .progress > div { background: var(--ok); }
 .job.failed .progress > div { background: var(--bad); }
 .job.cancelled .progress > div { background: var(--warn); }

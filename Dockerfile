@@ -61,6 +61,14 @@ RUN set -e; mkdir -p /out/whisper /whisper; \
     cmake --build /whisper/build --target whisper-cli -j 4; \
     cp /whisper/build/bin/whisper-cli /whisper/LICENSE /out/whisper/
 
+FROM ${BASE} AS vocal-separation
+COPY packaging/deps.json packaging/fetch.py /fetch/
+RUN set -e; mkdir -p /out /src; \
+    fetch='python3 /fetch/fetch.py --dest /tmp/dl'; \
+    tar -xf "$($fetch demucs-onnx)" --strip-components=1 -C /src; \
+    cp -R /src/python/demucs_onnx /out/; cp /src/LICENSE /out/DEMUCS-ONNX-LICENSE; \
+    python3 -m zipfile -e "$($fetch --platform linux-x86_64 onnxruntime)" /out
+
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
 # Pillow + numpy: picture preparation, the chord ruler and the automatic detection. Tesseract
@@ -75,11 +83,13 @@ RUN apt-get update \
       hunspell $(for l in $LANGUAGES; do case $l in hun) echo hunspell-hu;; eng) echo hunspell-en-us;; \
         deu) echo hunspell-de-de;; esac; done) \
       fontconfig fonts-dejavu-core poppler-utils libatomic1 ffmpeg libsndfile1 libvamp-hostsdk3v5 python3-scipy \
+      python3-soundfile python3-packaging \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=vulkan-graft /graft/ /app/
 COPY --from=downloads /out/audiveris /opt/audiveris
 COPY --from=downloads /out/tessdata /opt/tessdata
 COPY --from=audio /out/ /opt/
+COPY --from=vocal-separation /out/ /opt/demucs/
 COPY --from=musicxml /usr/local/bin/node /usr/local/bin/node
 COPY --from=musicxml /usr/local/LICENSE /opt/pp-conv/musicxml/NODE-LICENSE
 COPY --from=musicxml /musicxml/node_modules /opt/pp-conv/musicxml/node_modules

@@ -1,6 +1,28 @@
 {
   "_comment": "Third-party files the image build downloads, pinned by SHA-256 (packaging/fetch.py refuses anything that does not match). To upgrade, change url + sha256 together.",
   "artifacts": {
+    "demucs-onnx": {
+      "version": "757ab9face37c20edd2e08ac82410da82320763b",
+      "license": "MIT",
+      "home": "https://github.com/HRSadeghi/demucs-onnx",
+      "files": {
+        "any": {
+          "url": "https://codeload.github.com/HRSadeghi/demucs-onnx/tar.gz/757ab9face37c20edd2e08ac82410da82320763b",
+          "sha256": "7e862e928f2483695d6096fce7c55194dd98a50bcb4a63fe781d3bd087f24dcf"
+        }
+      }
+    },
+    "onnxruntime": {
+      "version": "1.32.0",
+      "license": "MIT",
+      "home": "https://onnxruntime.ai/",
+      "files": {
+        "linux-x86_64": {
+          "url": "https://files.pythonhosted.org/packages/a3/81/55845186c20cba59f614991f4065dea148e48eeb9749893768c85ce64327/onnxruntime-1.32.0-cp312-cp312-manylinux_2_28_x86_64.whl",
+          "sha256": "99e1074c4b2197accd5073052a465361be17b89c093b8ffb6e6bd8f986c52df8"
+        }
+      }
+    },
     "whisper-cpp": {
       "version": "1.9.6",
       "license": "MIT",

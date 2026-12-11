@@ -17,6 +17,10 @@ third-party software, each under its own license.
 
 - [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6) (MIT), with its license
   installed in `/opt/whisper/`. The Whisper Large v3 Turbo weights are downloaded separately at run time.
+- [Demucs ONNX](https://github.com/HRSadeghi/demucs-onnx/tree/757ab9face37c20edd2e08ac82410da82320763b)
+  and [ONNX Runtime](https://onnxruntime.ai/) (MIT) for optional vocal separation, with licenses
+  installed in `/opt/demucs/`. The [HTDemucs INT8 weights](https://huggingface.co/HRSadeghi/demucs-onnx)
+  are downloaded separately at run time.
 - [audiojs beat detection](https://github.com/audiojs/beat), pinned by integrity in
   `audio_tools/package-lock.json`. The packages include their licenses.
 - [NNLS Chroma / Chordino](https://github.com/c4dm/nnls-chroma) (GPL-2.0-or-later), by Matthias

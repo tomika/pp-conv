@@ -103,12 +103,32 @@ LRC timestamps, the service places chords directly at the supplied times. The ti
 come from the audio tags or the optional overrides. If the metre estimate is weak, supply a time
 signature in the advanced options. The audio song uses German/Hungarian chord names by default.
 
+The experimental singing pipeline has two optional switches.
+
+- **Separate singing** (`audio_vocal_filter`) uses the 84 MB Demucs HTDemucs INT8 model on the CPU.
+  Whisper transcribes the detected vocal regions with their original timestamps. Chordino and the
+  beat estimator use the original recording. The Whisper reading of the full mix remains available
+  for comparison. To use the separator offline, put both `htdemucs_int8.onnx` and
+  `htdemucs_int8.json` in `/import` or run the separator once with model downloads enabled.
+- **Review lyrics with Qwen** (`audio_lyric_review`) uses Qwen3.5 9B Q8_0 and the service's local
+  llama-server. For low-confidence words, it can select an alternative Whisper transcribed at the
+  same point in the recording. Ambiguous words keep their original wording. The model uses the
+  same cache as the picture converter. If the required files are unavailable offline, the job
+  retains the Whisper reading.
+
+With **Keep files**, `singing.json` includes the timestamped words before and after review, vocal
+regions and the review candidates with their decisions. Supplied lyrics still take priority when
+they align to the recording.
+
 **Audio → chords** selects the CPU chord-only route. Plain lyrics in this route appear below the
 grid. **Keep files** includes `chords.json` with chord start/end times and, for the full song,
 `beats.json` and the timestamped singing analysis when available.
 
 ```sh
 curl -F file=@song.mp3 -F operation=audio-song http://127.0.0.1:8787/api/convert -o song.chp
+curl -F file=@song.mp3 -F operation=audio-song \
+     -F 'options={"audio_vocal_filter":true,"audio_lyric_review":true,"keep":true}' \
+     http://127.0.0.1:8787/api/convert -o song.chp
 curl -F file=@song.flac -F operation=audio-chords \
      -F 'options={"keep":true,"audio_lyrics":"[00:02.30]First line\n[00:07.10]Second line"}' \
      http://127.0.0.1:8787/api/convert -o song.chp

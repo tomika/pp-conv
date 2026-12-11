@@ -24,6 +24,7 @@ const STAGE_LABELS = {
   "finalize-chords": "finalising chord text", "score-excerpts-start": "preparing a score excerpt",
   "decode-audio": "decoding audio", "recognize-audio-chords": "recognising chords",
   "prepare-vocals": "preparing the singing audio", "recognize-singing": "recognising the lyrics",
+  "separate-vocals": "separating the singing", "review-lyrics": "reviewing uncertain lyrics",
   "score-excerpts-audiveris-export": "exporting the excerpt to MusicXML",
   "score-excerpts-abc": "converting the excerpt to ABC", "score-excerpts-done": "score excerpt converted",
   "score-excerpts-failed": "score excerpt skipped",

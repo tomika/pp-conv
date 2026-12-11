@@ -135,35 +135,35 @@ class LlmHost:
             log.exception("stopping llama-server")
 
     def _ensure_started(self, spec: ServerSpec) -> Tuple[object, int]:
-        with self._transition:
-            with self._lock:
-                alive = self._server is not None and self._server.proc.poll() is None
-                if alive and self._spec == spec:
-                    return self._server, self._generation
-                old = self._detach()
-            self._stop_server(old)
-            if self.log_path.exists():
-                try:
-                    self.log_path.replace(self.log_path.with_name("llama-server.previous.log"))
-                except OSError:
-                    pass
-            self.log_dir.mkdir(parents=True, exist_ok=True)
-            log.info("starting llama-server: %s on %s", spec.label or spec.model, spec.device_label or "CPU")
-            with self._lock:
-                self._spec, self.state, self.error = spec, "loading", ""
-                self.started_at, self.ready_at, self.last_used = time.time(), None, time.time()
-                self.loads += 1
-            self.changes.bump()
+        """Return the matching server or start it while the caller holds _transition."""
+        with self._lock:
+            alive = self._server is not None and self._server.proc.poll() is None
+            if alive and self._spec == spec:
+                return self._server, self._generation
+            old = self._detach()
+        self._stop_server(old)
+        if self.log_path.exists():
             try:
-                server = self.factory(spec, self.log_path, str(self.models_dir))
-            except llm.ServerError as exc:
-                with self._lock:
-                    self.state, self.error = "failed", str(exc)
-                self.changes.bump()
-                raise
+                self.log_path.replace(self.log_path.with_name("llama-server.previous.log"))
+            except OSError:
+                pass
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        log.info("starting llama-server: %s on %s", spec.label or spec.model, spec.device_label or "CPU")
+        with self._lock:
+            self._spec, self.state, self.error = spec, "loading", ""
+            self.started_at, self.ready_at, self.last_used = time.time(), None, time.time()
+            self.loads += 1
+        self.changes.bump()
+        try:
+            server = self.factory(spec, self.log_path, str(self.models_dir))
+        except llm.ServerError as exc:
             with self._lock:
-                self._server = server
-                return server, self._generation
+                self.state, self.error = "failed", str(exc)
+            self.changes.bump()
+            raise
+        with self._lock:
+            self._server = server
+            return server, self._generation
 
     def _wait_ready(self, server, generation: int, cancelled: Optional[Callable[[], bool]],
                     on_wait: Optional[Callable[[float], None]]) -> None:
@@ -205,10 +205,22 @@ class LlmHost:
         the unload button leave a held server alone. A cancelled caller stops waiting, but the
         model goes on loading for the next job.
         """
-        server, generation = self._ensure_started(spec)
-        if hold:
-            with self._lock:
-                self.holders += 1
+        started = time.monotonic()
+        while True:
+            if cancelled and cancelled():
+                raise Cancelled()
+            with self._transition:
+                with self._lock:
+                    busy = self.holders and self._spec != spec
+                if not busy:
+                    server, generation = self._ensure_started(spec)
+                    if hold:
+                        with self._lock:
+                            self.holders += 1
+                    break
+            if on_wait:
+                on_wait(time.monotonic() - started)
+            time.sleep(self.poll_interval)
         try:
             self._wait_ready(server, generation, cancelled, on_wait)
         except BaseException:

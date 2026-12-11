@@ -52,7 +52,7 @@ def status(service: Service, request: Request) -> Response:
 
 
 def _upload(service: Service, request: Request) -> Tuple[str, bytes, str, str, Dict, str]:
-    """(operation, picture, format, name, options, source) of an upload request."""
+    """(operation, file data, format, name, options, source) of an upload request."""
     limit = int(service.settings.service("maxUploadMB")) * MB
     content_type = request.headers.get("Content-Type") or ""
     fields: Dict[str, str] = {}
@@ -70,7 +70,7 @@ def _upload(service: Service, request: Request) -> Tuple[str, bytes, str, str, D
         if key in request.query and key not in fields:
             fields[key] = request.query[key]
     if len(data) > limit:
-        raise HttpError(413, "the picture is larger than %d MB" % (limit // MB))
+        raise HttpError(413, "the file is larger than %d MB" % (limit // MB))
     operation = fields.get("operation") or "auto"  # without one, the picture decides
     name = fields.get("name") or filename or ""
     input_format = picture_format(fields.get("format"), name or filename, media_type, data)
@@ -164,7 +164,7 @@ def job_result(service: Service, request: Request, job_id: str) -> Response:
 def job_input(service: Service, _request: Request, job_id: str) -> Response:
     job = _job(service, job_id)
     if not job.input_path.is_file():
-        raise HttpError(404, "the picture is gone")
+        raise HttpError(404, "the input file is gone")
     return Response(job.input_path.read_bytes(), FORMAT_TYPES.get(job.input_format, "application/octet-stream"),
                     headers={"Content-Disposition": attachment(job.name, inline=True), "Cache-Control": "max-age=3600"})
 

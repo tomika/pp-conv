@@ -36,7 +36,7 @@ SERVICE = {
     "maxFinishedJobs": Setting(int, 200, 1, 10000, "Finished jobs kept", "The oldest are removed beyond this"),
     "maxQueuedJobs": Setting(int, 100, 1, 10000, "Queue limit", "New jobs are refused beyond this"),
     "omrWorkers": Setting(int, 1, 1, 8, "Parallel score jobs", "Audiveris runs at the same time (memory!)"),
-    "maxUploadMB": Setting(int, 64, 1, 1024, "Upload limit", "Largest accepted picture, MB"),
+    "maxUploadMB": Setting(int, 64, 1, 1024, "Upload limit", "Largest accepted file, MB"),
 }
 
 

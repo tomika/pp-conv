@@ -31,7 +31,6 @@
     <div class="card">
       <div class="card-head">
         <h2>New conversion</h2>
-        <span class="hint">Pictures sent here run exactly like the ones PraiseProjector sends over REST.</span>
       </div>
       <form id="convert-form" class="convert">
         <label class="drop" id="drop">
@@ -168,7 +167,7 @@
         switch that is left out takes the default saved on the Settings page.</p>
       <table class="api">
         <tr><td><code>GET /api/capabilities</code></td><td>operations, accepted formats, every switch with its values and defaults</td></tr>
-        <tr><td><code>POST /api/jobs</code></td><td>start a job: the picture as the raw body (<code>?operation=…&amp;format=.jpg&amp;options=…</code>) or as <code>multipart/form-data</code> with <code>file</code>, <code>operation</code>, <code>options</code>; answers <code>202</code> with the job. Without an operation (or with <code>auto</code>) the service looks at the picture: sheet music gives <code>.mxl</code>, a song sheet <code>.chp</code>, or a <code>.zip</code> with one <code>.chp</code> per song when the page holds several (the job's <code>route</code> and <code>detected</code> tell which)</td></tr>
+        <tr><td><code>POST /api/jobs</code></td><td>start a job: the file as the raw body (<code>?operation=…&amp;format=.jpg&amp;options=…</code>) or as <code>multipart/form-data</code> with <code>file</code>, <code>operation</code>, <code>options</code>; answers <code>202</code> with the job. Use <code>audio-chords</code> for MP3, WAV and FLAC. With <code>auto</code> the service looks at the picture: sheet music gives <code>.mxl</code>, a song sheet <code>.chp</code>, or a <code>.zip</code> with one <code>.chp</code> per song (the job's <code>route</code> and <code>detected</code> tell which)</td></tr>
         <tr><td><code>GET /api/jobs/{id}?since=REV&amp;wait=30</code></td><td>the job (state, percent, stage, log); waits up to 30 s for a change of <code>revision</code></td></tr>
         <tr><td><code>GET /api/jobs/{id}/result</code></td><td>the result (<code>.chp</code>, <code>.zip</code> or <code>.mxl</code>); <code>?wait=30</code> waits for it</td></tr>
         <tr><td><code>POST /api/convert</code></td><td>like <code>POST /api/jobs</code>, but answers with the result itself when done (<code>422</code> + job on failure, <code>202</code> + job after <code>?timeout=</code> seconds)</td></tr>
@@ -183,6 +182,8 @@
 <pre class="code">curl -F file=@picture.jpg -OJ http://127.0.0.1:8787/api/convert       # auto: picture.chp, picture.zip or picture.mxl
 
 curl -F file=@sheet.jpg -F operation=chords http://127.0.0.1:8787/api/convert -o sheet.chp
+
+curl -F file=@song.mp3 -F operation=audio-chords http://127.0.0.1:8787/api/convert -o song.chp
 
 curl -F file=@page.jpg -F operation=chords-split \
      -F 'options={"model":"qwen35-4b","quant":"Q8_0"}' http://127.0.0.1:8787/api/convert -o songs.zip

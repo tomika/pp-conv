@@ -11,6 +11,7 @@ const OPERATION_LABELS = {
   chords: "Chords → ChordPro (.chp)",
   "chords-split": "Chords, one file per song (.zip)",
   score: "Sheet music → MusicXML (.mxl)",
+  "audio-chords": "Audio → ChordPro (.chp)",
 };
 const STAGE_LABELS = {
   queued: "waiting", starting: "starting", detect: "looking at the picture", plan: "planning", "download-model": "downloading the model",
@@ -18,6 +19,7 @@ const STAGE_LABELS = {
   generate: "writing the answer", "process-result": "processing", "align-chords": "placing the chords",
   "find-score-excerpts": "looking for score excerpts", "place-score-excerpts": "placing score excerpts",
   "finalize-chords": "finalising chord text", "score-excerpts-start": "preparing a score excerpt",
+  "decode-audio": "decoding audio", "recognize-audio-chords": "recognising chords",
   "score-excerpts-audiveris-export": "exporting the excerpt to MusicXML",
   "score-excerpts-abc": "converting the excerpt to ABC", "score-excerpts-done": "score excerpt converted",
   "score-excerpts-failed": "score excerpt skipped",
@@ -240,7 +242,8 @@ class OptionForm {
           .join("") +
         "</select>";
     } else if (option.multiline) {
-      control = '<textarea id="' + id + '" placeholder="' + esc("Default: " + describeDefault(option, this.defaults[option.id], state.caps)) + '"></textarea>';
+      const placeholder = option.requestOnly ? "" : "Default: " + describeDefault(option, this.defaults[option.id], state.caps);
+      control = '<textarea id="' + id + '" placeholder="' + esc(placeholder) + '"></textarea>';
     } else {
       const number = option.type === "integer" || option.type === "number";
       const attributes = number
@@ -355,12 +358,15 @@ function renderJobForm() {
   if (!state.caps) return;
   const operation = $("#operation").value;
   const options = optionsFor(operation);
+  const audio = operation === "audio-chords";
+  $("#files").accept = audio ? ".mp3,.wav,.flac" : "image/*,.pdf";
+  $(".drop-text strong").textContent = audio ? "Choose audio files" : "Choose pictures";
   jobForm.render(options, state.caps.defaults, {}, operation === "auto" ? engineSections(options) : null);
 }
 
 function renderDefaultsForm(values) {
   if (!state.caps || !state.settings) return;
-  const options = state.caps.options;
+  const options = state.caps.options.filter((option) => !option.requestOnly);
   const builtin = Object.assign({}, state.settings.builtin);
   defaultsForm.render(options, builtin, values || state.settings.defaults, engineSections(options));
   defaultsForm.write(values || state.settings.defaults);
@@ -433,7 +439,7 @@ $("#convert-form").addEventListener(
         form.append("file", file, file.name);
         await api("/api/jobs", { method: "POST", body: form });
       }
-      toast(selectedFiles.length + " picture(s) queued", "ok", 2500);
+      toast(selectedFiles.length + " file(s) queued", "ok", 2500);
       selectedFiles = [];
       $("#files").value = "";
     } finally {
@@ -583,7 +589,7 @@ async function refreshDetails(job) {
   try {
     const data = await api("/api/jobs/" + job.id);
     state.details.set(job.id, { revision: data.revision, data });
-    if (data.state === "done" && data.operation === "chords" && !state.previews.has(job.id)) {
+    if (data.state === "done" && data.resultName.endsWith(".chp") && !state.previews.has(job.id)) {
       state.previews.set(job.id, await api("/api/jobs/" + job.id + "/result?inline=1", { text: true }));
     }
     renderDetails(box, data);

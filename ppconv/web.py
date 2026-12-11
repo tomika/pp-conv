@@ -31,10 +31,12 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".ico": "image/x-icon"}
 MEDIA_FORMATS = {"image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/pjpeg": ".jpg",
                  "image/gif": ".gif", "image/bmp": ".bmp", "image/x-ms-bmp": ".bmp", "image/tiff": ".tiff",
-                 "image/webp": ".webp", "application/pdf": ".pdf"}
+                 "image/webp": ".webp", "application/pdf": ".pdf", "audio/mpeg": ".mp3", "audio/mp3": ".mp3",
+                 "audio/wav": ".wav", "audio/wave": ".wav", "audio/x-wav": ".wav", "audio/vnd.wave": ".wav",
+                 "audio/flac": ".flac", "audio/x-flac": ".flac"}
 FORMAT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                 ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff", ".webp": "image/webp",
-                ".pdf": "application/pdf"}
+                ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac"}
 QUIET = re.compile(r"^/(?:api/(?:status|health|jobs/[0-9a-f]+(?:/input)?|llm/log|models)|static/.*)?$")
 MAX_WAIT = 60.0
 
@@ -108,7 +110,7 @@ def parse_multipart(body: bytes, content_type: str) -> Dict[str, Tuple[Optional[
 
 
 def sniff(data: bytes) -> Optional[str]:
-    """The picture format from its first bytes."""
+    """The file format from its first bytes."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return ".png"
     if data.startswith(b"\xff\xd8\xff"):
@@ -123,6 +125,14 @@ def sniff(data: bytes) -> Optional[str]:
         return ".tiff"
     if data.startswith(b"BM"):
         return ".bmp"
+    if data[:4] in (b"RIFF", b"RF64", b"BW64") and data[8:12] == b"WAVE":
+        return ".wav"
+    if data.startswith(b"fLaC"):
+        return ".flac"
+    if data.startswith(b"ID3") or (len(data) >= 4 and data[0] == 0xff and data[1] & 0xe6 == 0xe2
+                                   and data[1] & 0x18 != 0x08 and data[2] >> 4 not in (0, 15)
+                                   and data[2] & 0x0c != 0x0c):
+        return ".mp3"
     return None
 
 

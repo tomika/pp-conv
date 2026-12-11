@@ -15,6 +15,10 @@ third-party software, each under its own license.
 
 ## Downloaded by the image build (pinned by SHA-256 in packaging/deps.json)
 
+- [NNLS Chroma / Chordino](https://github.com/c4dm/nnls-chroma) (GPL-2.0-or-later), by Matthias
+  Mauch and Chris Cannam at the Centre for Digital Music, Queen Mary University of London.
+  The unmodified `chordextract` runs as a separate program. Its exact source archive and license
+  are installed in `/opt/chordino/`.
 - Audiveris 5.11.0 (optical music recognition, with its bundled Java runtime)
   - Project: https://github.com/Audiveris/audiveris
   - License: GNU Affero General Public License v3.0 (AGPL-3.0)
@@ -40,6 +44,7 @@ third-party software, each under its own license.
   - Pillow: MIT-CMU (HPND) License
   - NumPy: BSD 3-Clause License
   - Python: Python Software Foundation License
+  - FFmpeg, libsndfile and the Vamp Host SDK are used by the audio conversion subprocesses.
 
 ## Vision models (not shipped)
 

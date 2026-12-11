@@ -1,6 +1,17 @@
 {
   "_comment": "Third-party files the image build downloads, pinned by SHA-256 (packaging/fetch.py refuses anything that does not match). To upgrade, change url + sha256 together.",
   "artifacts": {
+    "chordino": {
+      "version": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
+      "license": "GPL-2.0-or-later",
+      "home": "https://github.com/c4dm/nnls-chroma",
+      "files": {
+        "any": {
+          "url": "https://codeload.github.com/c4dm/nnls-chroma/tar.gz/4c5f214a75cb354f8d8c933e161377c5b4d83713",
+          "sha256": "42c611e02b9752a09d75fd0c23fe372a12c6fcb803f845622c2add8c50c98aa9"
+        }
+      }
+    },
     "audiveris": {
       "version": "5.11.0",
       "license": "AGPL-3.0",

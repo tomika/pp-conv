@@ -22,7 +22,8 @@ from pic2mxl_core import engine as mxl_engine
 
 CHORD_OPERATIONS = ("chords", "chords-split")
 SCORE_OPERATIONS = ("score",)
-ALL_OPERATIONS = CHORD_OPERATIONS + SCORE_OPERATIONS
+AUDIO_OPERATIONS = ("audio-chords",)
+ALL_OPERATIONS = CHORD_OPERATIONS + SCORE_OPERATIONS + AUDIO_OPERATIONS
 # Switches that decide how llama-server runs: a different value loads the model again.
 SERVER_SCOPE = {"model", "quant", "hf", "device", "threads", "ctx", "server_args"}
 
@@ -52,6 +53,7 @@ class Option:
     max_length: int = 300
     check: Optional[Callable[[str], Optional[str]]] = None  # returns an error message
     when: Optional[Dict[str, List[str]]] = None
+    request_only: bool = False
 
     @property
     def scope(self) -> str:
@@ -116,11 +118,15 @@ SCORE_OPTIONS = [
     Option("java_mem", "text", "Java memory", "Audiveris heap limit, e.g. 4g", "Hardware", SCORE_OPERATIONS,
            advanced=True, check=_check_java),
 ]
+AUDIO_OPTIONS = [
+    Option("audio_lyrics", "text", "Lyrics", "Paste plain lyrics or timestamped LRC text",
+           "Audio", AUDIO_OPERATIONS, multiline=True, max_length=40000, request_only=True),
+]
 COMMON_OPTIONS = [
     Option("keep", "flag", "Keep files", "Keep the intermediate files", "Diagnostics", ALL_OPERATIONS,
            advanced=True),
 ]
-OPTIONS: List[Option] = _chord_options() + SCORE_OPTIONS + COMMON_OPTIONS
+OPTIONS: List[Option] = _chord_options() + SCORE_OPTIONS + AUDIO_OPTIONS + COMMON_OPTIONS
 BY_ID: Dict[str, Option] = {option.id: option for option in OPTIONS}
 BUILTIN_DEFAULTS: Dict[str, Any] = {option.id: option.default for option in OPTIONS}
 
@@ -202,6 +208,9 @@ def normalize(values: Any, catalogue: Mapping, operation: Optional[str] = None) 
         if option is None:
             errors.append("unknown option %r" % key)
             continue
+        if option.request_only and operation is None:
+            errors.append("%s must be sent with operation %s" % (key, ", ".join(option.operations)))
+            continue
         if operation and operation not in option.operations:
             errors.append("%s does not apply to the %s operation" % (key, operation))
             continue
@@ -224,7 +233,7 @@ def effective(saved: Mapping[str, Any], request: Mapping[str, Any], operation: s
         if operation not in option.operations:
             continue
         value = option.default
-        if saved.get(option.id) is not None:
+        if not option.request_only and saved.get(option.id) is not None:
             value = saved[option.id]
         if request.get(option.id) is not None:
             value = request[option.id]
@@ -273,7 +282,11 @@ def describe(catalogue: Mapping, installed: Mapping[str, List[str]], backends: O
         if option.values and "values" not in entry:
             entry["values"] = [{"value": value, "label": value.replace("-", " ").capitalize()}
                                for value in option.values]
-        entry["operations"] = ["auto"] + list(option.operations)  # auto: when the picture needs it
+        entry["operations"] = list(option.operations)
+        if option.request_only:
+            entry["requestOnly"] = True
+        else:
+            entry["operations"].insert(0, "auto")  # auto: when the picture needs it
         entry["scope"] = option.scope
         result.append(entry)
     return result

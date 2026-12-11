@@ -18,6 +18,7 @@ from pic2mxl_core import engine as mxl_engine
 
 from . import detect, pdfpages, scoreexcerpts, scoretempo
 from . import options as opts
+from .audio import AUDIO_INPUTS
 from .jobs import Job, JobStatus, Operation, Result, Route
 from .llmhost import LlmHost, ServerSpec
 from .models import ModelError, ModelStore
@@ -40,13 +41,16 @@ OPERATIONS = {
     "chords": Operation("chords", ".chp", CHP_TYPE, "llm", CHORD_INPUTS, "pic2chp"),
     "chords-split": Operation("chords-split", ".zip", ZIP_TYPE, "llm", CHORD_INPUTS, "pic2chp"),
     "score": Operation("score", ".mxl", MXL_TYPE, "omr", SCORE_INPUTS, "pic2mxl"),
+    "audio-chords": Operation("audio-chords", ".chp", CHP_TYPE, "audio", AUDIO_INPUTS, "chordino"),
 }
 AUTO_OUTPUTS = [".chp", ".zip", ".mxl"]
 # Where a job runs (route -> queue). "chords-auto": a song sheet found by the automatic
 # operation: read like chords-split, answered as one .chp or, for several songs, a ZIP.
-ROUTES = {"chords": "llm", "chords-split": "llm", "chords-auto": "llm", "score": "omr"}
+ROUTES = {op.id: op.queue for op in OPERATIONS.values() if op.id != "auto"}
+ROUTES["chords-auto"] = "llm"
 # The operation whose switches apply to a route.
-ROUTE_OPTIONS = {"chords": "chords", "chords-split": "chords-split", "chords-auto": "chords-split", "score": "score"}
+ROUTE_OPTIONS = {op: op for op in ROUTES}
+ROUTE_OPTIONS["chords-auto"] = "chords-split"
 
 
 class DetectRunner:

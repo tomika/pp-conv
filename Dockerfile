@@ -1,6 +1,7 @@
 # pp-conv: pictures of song sheets (lyrics with chords) -> ChordPro with a llama.cpp vision model,
 # and sheet music pictures/PDFs -> compressed MusicXML with Audiveris, as one REST service with
-# a web page. The vision model stays loaded between requests; with the "auto" operation the
+# a web page. FFmpeg and Chordino extract chords from audio. The vision model stays loaded
+# between requests; with the "auto" operation the
 # service decides from the picture itself which conversion and which result it needs.
 #
 # The image holds NO model: vision models are downloaded at run time, from the web page or by
@@ -39,6 +40,18 @@ RUN set -e; fetch="python3 /fetch/fetch.py --dest /tmp/dl"; mkdir -p /out/tessda
     done; \
     rm -rf /tmp/dl /out/deb
 
+FROM ${BASE} AS chordino
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ libboost-dev libsndfile1-dev vamp-plugin-sdk
+COPY packaging/deps.json packaging/fetch.py /fetch/
+RUN set -e; mkdir -p /out /src; \
+    cp "$(python3 /fetch/fetch.py --dest /tmp/dl chordino)" /out/source.tar.gz; \
+    tar -xf /out/source.tar.gz --strip-components=1 -C /src; \
+    cd /src; \
+    g++ -D_VAMP_PLUGIN_IN_HOST_NAMESPACE -O2 -ffast-math chordextract.cpp Chordino.cpp \
+        NNLSBase.cpp chromamethods.cpp viterbi.cpp nnls.c -o /out/chordextract -lsndfile -lvamp-hostsdk -ldl; \
+    cp COPYING /out/COPYING
+
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
 # Pillow + numpy: picture preparation, the chord ruler and the automatic detection. Tesseract
@@ -52,11 +65,12 @@ RUN apt-get update \
       tesseract-ocr tesseract-ocr-osd $(for l in $LANGUAGES; do echo tesseract-ocr-$l; done) \
       hunspell $(for l in $LANGUAGES; do case $l in hun) echo hunspell-hu;; eng) echo hunspell-en-us;; \
         deu) echo hunspell-de-de;; esac; done) \
-      fontconfig fonts-dejavu-core poppler-utils libatomic1 \
+      fontconfig fonts-dejavu-core poppler-utils libatomic1 ffmpeg libsndfile1 libvamp-hostsdk3v5 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=vulkan-graft /graft/ /app/
 COPY --from=downloads /out/audiveris /opt/audiveris
 COPY --from=downloads /out/tessdata /opt/tessdata
+COPY --from=chordino /out/ /opt/chordino/
 COPY --from=musicxml /usr/local/bin/node /usr/local/bin/node
 COPY --from=musicxml /usr/local/LICENSE /opt/pp-conv/musicxml/NODE-LICENSE
 COPY --from=musicxml /musicxml/node_modules /opt/pp-conv/musicxml/node_modules

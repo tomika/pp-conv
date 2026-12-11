@@ -5,7 +5,7 @@
 
 Magyar gyors indítás [lent](#gyors-indítás).
 
-**pp-conv** turns pictures into songs for [PraiseProjector](https://praiseprojector.hu): a
+**pp-conv** turns pictures and audio into songs for [PraiseProjector](https://praiseprojector.hu): a
 long-running REST service with a web page, delivered as a container image (Podman, Docker or
 wslc; there are no native builds).
 
@@ -15,6 +15,7 @@ wslc; there are no native builds).
 | `chords` | photo, scan or screenshot of lyrics with chords, or a PDF of them (up to 12 pages) | ChordPro page (`.chp`) |
 | `chords-split` | the same, a page (or PDF) with several songs | ZIP, one `.chp` per song |
 | `score` | sheet music picture or PDF | compressed MusicXML (`.mxl`) |
+| `audio-chords` | MP3, WAV or FLAC recording, up to 15 minutes | ChordPro chord grid (`.chp`) |
 
 Reading a song sheet needs a vision model, and starting llama-server with a model takes from
 seconds to minutes. The service keeps **one llama-server running** between requests; it is
@@ -84,6 +85,26 @@ handwritten sheets. A smaller GPU can run it with CPU offload, or you can select
 The Models page measures the GPU memory and the system memory and recommends the best model
 and quantization that fits (the `recommend` list of [models.json](pic2chp_core/models.json)).
 Any other GGUF vision model of Hugging Face can be added there too.
+
+## Audio chord conversion
+
+Choose **Audio → ChordPro** on the Jobs page, or submit the `audio-chords` operation. FFmpeg decodes
+the recording and Chordino finds chord changes on the CPU. The chord grid lists these changes in
+order. It can include empty cells for gaps, and its rows group changes for readability. Use **Keep
+files** to get `chords.json` with start and end times in seconds and `null` for spans without a chord.
+
+The optional `audio_lyrics` job switch takes plain lyrics or LRC text. Plain lyrics appear below
+the grid. LRC line timestamps add the current chord at each line start. Enhanced LRC word timestamps
+can also place chords inside lines. Supply the timing for the recording you upload. If the lyric
+timings are incomplete or outside the recording, the result includes the lyrics below the grid and
+the job log explains the fallback.
+
+```sh
+curl -F file=@song.mp3 -F operation=audio-chords http://127.0.0.1:8787/api/convert -o song.chp
+curl -F file=@song.flac -F operation=audio-chords \
+     -F 'options={"keep":true,"audio_lyrics":"[00:02.30]First line\n[00:07.10]Second line"}' \
+     http://127.0.0.1:8787/api/convert -o song.chp
+```
 
 ## Build and run
 
@@ -198,7 +219,7 @@ layers. The context size also limits the combined image, prompt and answer token
 
 | Request | Answer |
 |---|---|
-| `POST /api/jobs` | start a job: the picture as the raw body with `?operation=…&format=.jpg&name=…&options=<JSON>`, or `multipart/form-data` with `file`, `operation`, `options`, `name`; no operation means `auto`; `202` with the job and `Location` |
+| `POST /api/jobs` | start a job: the file as the raw body with `?operation=…&format=.jpg&name=…&options=<JSON>`, or `multipart/form-data` with `file`, `operation`, `options`, `name`; no operation means `auto`; `202` with the job and `Location` |
 | `POST /api/convert` | the same, but waits and answers with the result itself (`X-PP-Job` header; the `Content-Type` and the `Content-Disposition` file name tell what it is); `422` + job when it failed, `409` when cancelled, `202` + job after `?timeout=` seconds |
 | `GET /api/jobs/{id}` | the job: `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `percent`, `stage`, `error`, `log`, `position` in the queue, `route`, `detected`, `resultName`, `mediaType`, switches; `?since=<revision>&wait=30` waits for a change |
 | `GET /api/jobs/{id}/result` | `.chp` (`text/plain; charset=utf-8`), `.zip` (`application/zip`) or `.mxl` (`application/vnd.recordare.musicxml`); `?wait=30` waits for it |

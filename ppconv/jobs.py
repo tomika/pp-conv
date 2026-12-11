@@ -316,10 +316,10 @@ class JobManager:
         if operation is None:
             raise JobError("unknown operation %r (choose from %s)" % (operation_id, ", ".join(self.operations)))
         if input_format not in operation.inputs:
-            raise JobError("%s cannot read %s pictures (accepted: %s)"
-                           % (operation_id, input_format or "these", " ".join(operation.inputs)), 415)
+            raise JobError("%s cannot read this format (%s). Accepted: %s"
+                           % (operation_id, input_format or "unknown", " ".join(operation.inputs)), 415)
         if not data:
-            raise JobError("no picture received")
+            raise JobError("no file received")
         if (self.routes.get(operation_id) or operation.queue) not in self.runners:
             raise JobError("%s is not available in this service" % operation_id, 503)
         with self._lock:
@@ -328,7 +328,8 @@ class JobManager:
             waiting = sum(1 for j in self._jobs.values() if not j.finished_state)
             if waiting >= int(self.setting("maxQueuedJobs")):
                 raise JobError("too many jobs are waiting (%d)" % waiting, 429)
-        job = Job(operation, name or ("picture" + input_format), input_format, options, source, client,
+        default_name = "audio" if operation.queue == "audio" else "picture"
+        job = Job(operation, name or (default_name + input_format), input_format, options, source, client,
                   self.root, request_options)
         job.folder.mkdir(parents=True)
         job.input_path.write_bytes(data)

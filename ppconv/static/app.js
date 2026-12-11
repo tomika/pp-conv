@@ -6,8 +6,9 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
+const AUDIO_OPERATION = "audio-chords";
 const OPERATION_LABELS = {
-  auto: "Automatic: the picture decides (.chp, .zip or .mxl)",
+  auto: "Automatic (.chp, .zip or .mxl)",
   chords: "Chords → ChordPro (.chp)",
   "chords-split": "Chords, one file per song (.zip)",
   score: "Sheet music → MusicXML (.mxl)",
@@ -358,9 +359,6 @@ function renderJobForm() {
   if (!state.caps) return;
   const operation = $("#operation").value;
   const options = optionsFor(operation);
-  const audio = operation === "audio-chords";
-  $("#files").accept = audio ? ".mp3,.wav,.flac" : "image/*,.pdf";
-  $(".drop-text strong").textContent = audio ? "Choose audio files" : "Choose pictures";
   jobForm.render(options, state.caps.defaults, {}, operation === "auto" ? engineSections(options) : null);
 }
 
@@ -383,6 +381,10 @@ async function loadCapabilities() {
     .map((op) => '<option value="' + esc(op.id) + '">' + esc(OPERATION_LABELS[op.id] || op.id) + "</option>")
     .join("");
   select.value = state.caps.operations.some((op) => op.id === chosen) ? chosen : state.caps.operations[0].id;
+  const audioFormats = audioInputFormats();
+  $("#files").accept = ["image/*", ".pdf", ...audioFormats].join(",");
+  $(".drop-text strong").textContent = audioFormats.length ? "Choose pictures or audio files" : "Choose pictures";
+  selectOperationForFiles();
   renderJobForm();
   if (state.settings) renderDefaultsForm(defaultsForm.read(true));
   updateConvertButton();
@@ -391,6 +393,25 @@ async function loadCapabilities() {
 // ------------------------------------------------------------------------------ conversion form
 
 let selectedFiles = [];
+
+function audioInputFormats() {
+  return state.caps?.operations.find((op) => op.id === AUDIO_OPERATION)?.input || [];
+}
+
+function isAudioFile(file) {
+  const name = file.name.toLowerCase();
+  return audioInputFormats().some((suffix) => name.endsWith(suffix));
+}
+
+function selectOperationForFiles() {
+  if (!state.caps || !selectedFiles.length) return;
+  const select = $("#operation");
+  if (selectedFiles.every(isAudioFile)) {
+    select.value = AUDIO_OPERATION;
+  } else if (select.value === AUDIO_OPERATION) {
+    select.value = state.caps.defaultOperation || "auto";
+  }
+}
 
 function updateConvertButton() {
   const files = $("#drop-files");
@@ -401,6 +422,9 @@ function updateConvertButton() {
 
 function chooseFiles(list) {
   selectedFiles = Array.from(list || []).filter((file) => file.size > 0);
+  const operation = $("#operation").value;
+  selectOperationForFiles();
+  if ($("#operation").value !== operation) renderJobForm();
   updateConvertButton();
 }
 
@@ -427,14 +451,18 @@ $("#convert-form").addEventListener(
   guard(async (event) => {
     event.preventDefault();
     const operation = $("#operation").value;
+    const pictureOperation = operation === AUDIO_OPERATION ? "auto" : operation;
     const options = jobForm.read();
     const button = $("#convert-button");
     button.disabled = true;
     try {
       for (const file of selectedFiles) {
+        const fileOperation = isAudioFile(file) ? AUDIO_OPERATION : pictureOperation;
+        const fileOptions = Object.fromEntries(optionsFor(fileOperation)
+          .filter(({ id }) => Object.hasOwn(options, id)).map(({ id }) => [id, options[id]]));
         const form = new FormData();
-        form.append("operation", operation);
-        form.append("options", JSON.stringify(options));
+        form.append("operation", fileOperation);
+        form.append("options", JSON.stringify(fileOptions));
         form.append("source", "web");
         form.append("file", file, file.name);
         await api("/api/jobs", { method: "POST", body: form });

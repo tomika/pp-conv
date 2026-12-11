@@ -88,7 +88,7 @@ Any other GGUF vision model of Hugging Face can be added there too.
 
 ## Audio chord conversion
 
-Choose **Audio → ChordPro** on the Jobs page, or submit the `audio-chords` operation. FFmpeg decodes
+Choose or drop a recording on the Jobs page, or submit the `audio-chords` operation. FFmpeg decodes
 the recording and Chordino finds chord changes on the CPU. The chord grid lists these changes in
 order. It can include empty cells for gaps, and its rows group changes for readability. Use **Keep
 files** to get `chords.json` with start and end times in seconds and `null` for spans without a chord.

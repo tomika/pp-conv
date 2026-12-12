@@ -4,4 +4,4 @@ The vision model stays loaded in llama-server between requests, so a conversion 
 for starting the server and loading the model every time.
 """
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"

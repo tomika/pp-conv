@@ -241,6 +241,15 @@ table.quants td.acts { text-align: right; white-space: nowrap; }
 table.quants td.acts button { margin-left: 4px; }
 table.quants td.st .progress { margin: 3px 0 0; max-width: 220px; }
 table.quants.compact { margin: 6px 0 10px; }
+/* Narrow windows: the columns do not fit side by side, so a row wraps. */
+@media (max-width: 700px) {
+  table.quants, table.quants tbody { display: block; }
+  table.quants thead { display: none; }
+  table.quants tr { display: flex; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding: 4px 0; }
+  table.quants td { border-top: 0; padding: 2px 6px; }
+  table.quants td.q { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+  table.quants td.acts { margin-left: auto; white-space: normal; }
+}
 .st.ok { color: var(--ok); font-weight: 600; }
 .st.bad, .bad { color: var(--bad); }
 .st.local, .state-text.local { color: var(--accent); }

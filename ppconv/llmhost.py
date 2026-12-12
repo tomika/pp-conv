@@ -261,18 +261,24 @@ class LlmHost:
     def _watch_idle(self) -> None:
         while not self._stop.wait(self.watch_interval):
             try:
-                with self._lock:
-                    idle = self.idle_minutes()
-                    due = (self.state == "ready" and not self.holders and idle > 0 and self.last_used
-                           and time.time() - self.last_used > idle * 60)
-                if due:
-                    log.info("unloading the idle model")
-                    self.unload()
-                elif self._server is not None and self.state == "ready" and self._server.proc.poll() is not None:
+                with self._transition:
                     with self._lock:
-                        self._detach()
-                        self.state, self.error = "failed", "llama-server stopped unexpectedly:\n" + self.log_tail(25)
-                    self.changes.bump()
+                        if self.state != "ready" or self._server is None:
+                            continue
+                        idle = self.idle_minutes()
+                        due = (not self.holders and idle > 0 and self.last_used
+                               and time.time() - self.last_used > idle * 60)
+                        exited = self._server.proc.poll() is not None
+                        if not exited and not due:
+                            continue
+                        old = self._detach()
+                        if exited:
+                            self.state, self.error = "failed", "llama-server stopped unexpectedly:\n" + self.log_tail(25)
+                        else:
+                            self._spec = None
+                            log.info("unloading the idle model")
+                    self._stop_server(old)
+                self.changes.bump()
             except Exception:  # noqa: BLE001
                 log.exception("idle watcher")
 

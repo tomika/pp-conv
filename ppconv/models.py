@@ -265,7 +265,7 @@ class ModelStore:
                    for name, preset in whisper_models(self.catalogue).items()]
         vocals = self.catalogue.get("audio_vocals")
         separator = (dict(self._variant(VOCALS_GROUP, VOCALS_PRESET, tasks), id=VOCALS_PRESET,
-                          label=vocals.get("label", "Demucs HTDemucs INT8")) if vocals else None)
+                          label=vocals.get("label", "HTDemucs Fine-tuned")) if vocals else None)
         return {"dir": str(self.models_dir), "disk": disk, "defaults": self.catalogue.get("default"),
                 "models": presets, "whisper": whisper, "vocalSeparator": separator, "other": self.other_files(),
                 "importDirs": [str(d) for d in self.import_dirs], "tasks": [t.public() for t in tasks],

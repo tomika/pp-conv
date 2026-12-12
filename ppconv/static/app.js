@@ -386,6 +386,7 @@ function renderDefaultsForm(values) {
 // ------------------------------------------------------------------------------ capabilities
 
 async function loadCapabilities() {
+  const initial = !state.caps;
   state.caps = await api("/api/capabilities");
   $("#version").textContent = "v" + state.caps.version;
   const select = $("#operation");
@@ -395,7 +396,7 @@ async function loadCapabilities() {
     .map((op) => '<option value="' + esc(op.id) + '">' + esc(OPERATION_LABELS[op.id] || op.id) + "</option>")
     .join("");
   select.value = state.caps.operations.some((op) => op.id === chosen) ? chosen : state.caps.operations[0].id;
-  selectOperationForFiles();
+  if (initial) selectOperationForFiles();
   renderJobForm();
   if (state.settings) renderDefaultsForm(defaultsForm.read(true));
   updateConvertButton();

@@ -157,8 +157,9 @@ def _combine_words(continuous: Sequence[Word], windowed: Sequence[Word]) -> List
 def _read_rhythm(body: dict, changes: Sequence[Change], time_signature: str = "auto") -> Rhythm:
     bpm = body.get("bpm")
     beats = tuple(float(t) for t in body.get("beats", ()) if math.isfinite(float(t)))
+    selected_meter = {"3/4": 3, "4/4": 4}.get(time_signature, 0)
     if not bpm or not 40 <= bpm <= 240 or len(beats) < 12 or body.get("confidence", 0) < 0.15:
-        return Rhythm(0, ())
+        return Rhythm(0, (), selected_meter)
     counts = [0] * len(beats)
     for change in changes:
         if change.chord and change.time < min(50, beats[-1]):
@@ -166,7 +167,7 @@ def _read_rhythm(body: dict, changes: Sequence[Change], time_signature: str = "a
             nearby = range(max(0, previous), min(len(beats), previous + 2))
             nearest = min(nearby, key=lambda i: abs(beats[i] - change.time))
             counts[nearest] += 1
-    meters = [int(time_signature[0])] if time_signature in ("3/4", "4/4") else [3, 4]
+    meters = [selected_meter] if selected_meter else [3, 4]
     events = sum(counts)
     scores = []
     for meter in meters:

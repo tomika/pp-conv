@@ -61,6 +61,10 @@ RUN set -e; mkdir -p /out/whisper /whisper; \
     cmake --build /whisper/build --target whisper-cli -j 4; \
     cp /whisper/build/bin/whisper-cli /whisper/LICENSE /out/whisper/
 
+FROM ${BASE} AS whisper-gpu
+COPY packaging/deps.json packaging/fetch.py packaging/whisper-gpu.sh /fetch/
+RUN sh /fetch/whisper-gpu.sh /out/whisper
+
 FROM ${BASE} AS vocal-separation
 COPY packaging/deps.json packaging/fetch.py /fetch/
 RUN set -e; mkdir -p /out /src; \
@@ -75,7 +79,8 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
 # (hun/eng/osd) measures where the lyric words stand and turns pages upright; hunspell
 # arbitrates between the model's and Tesseract's reading. fontconfig + a font: Java's font
 # manager (Audiveris). poppler-utils (pdfinfo, pdfimages, pdftoppm): PDF pages as pictures for the
-# automatic detection and for reading PDF song sheets.
+# automatic detection and for reading PDF song sheets. libgomp and, on a CUDA base, the CUDA 13
+# runtime: what the GPU build of whisper.cpp links against.
 ARG LANGUAGES="hun eng"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates python3 python3-pil python3-numpy \
@@ -83,12 +88,14 @@ RUN apt-get update \
       hunspell $(for l in $LANGUAGES; do case $l in hun) echo hunspell-hu;; eng) echo hunspell-en-us;; \
         deu) echo hunspell-de-de;; esac; done) \
       fontconfig fonts-dejavu-core poppler-utils libatomic1 ffmpeg libsndfile1 libvamp-hostsdk3v5 python3-scipy \
-      python3-soundfile python3-packaging \
+      python3-soundfile python3-packaging libgomp1 \
+      $([ -f /app/libggml-cuda.so ] && echo cuda-cudart-13-0 libcublas-13-0) \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=vulkan-graft /graft/ /app/
 COPY --from=downloads /out/audiveris /opt/audiveris
 COPY --from=downloads /out/tessdata /opt/tessdata
 COPY --from=audio /out/ /opt/
+COPY --from=whisper-gpu /out/ /opt/
 COPY --from=vocal-separation /out/ /opt/demucs/
 COPY --from=musicxml /usr/local/bin/node /usr/local/bin/node
 COPY --from=musicxml /usr/local/LICENSE /opt/pp-conv/musicxml/NODE-LICENSE

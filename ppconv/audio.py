@@ -54,14 +54,15 @@ def _read_progress(stream: BinaryIO, callback: Callable[[str], None]) -> None:
 
 def _run(args: Sequence[str], status: JobStatus, output: Path, errors: Path, message: str,
          timeout: float = 180, input_file: Path | None = None,
-         on_progress: Callable[[str], None] | None = None, progress_stdout: bool = False) -> None:
+         on_progress: Callable[[str], None] | None = None, progress_stdout: bool = False,
+         env: dict[str, str] | None = None) -> None:
     """Keep the worker cancellable and reap the child before releasing the audio queue."""
     deadline = time.monotonic() + timeout
     source = input_file.open("rb") if input_file else nullcontext(subprocess.DEVNULL)
     progress_log = output if progress_stdout else errors
     with (source as stdin, output.open("wb") as out, errors.open("wb") as err,
           (progress_log.open("rb") if on_progress else nullcontext()) as reader):
-        with subprocess.Popen(args, stdin=stdin, stdout=out, stderr=err) as process:
+        with subprocess.Popen(args, stdin=stdin, stdout=out, stderr=err, env=env) as process:
             try:
                 while process.poll() is None:
                     status.check()

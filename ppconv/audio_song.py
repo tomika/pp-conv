@@ -10,7 +10,9 @@ from bisect import bisect_left, bisect_right
 from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
+
+from pic2chp_core import llm
 
 from . import audio_vocals
 from .audio import MEDIA_INPUT, Change, _LITERAL, _audio_time, _lyrics_rows, _run, _transfer_detail, make_chart
@@ -20,6 +22,10 @@ from .options import whisper_models
 from .util import write_json
 
 WHISPER = "/opt/whisper/whisper-cli"
+# Present only for a base image with a GPU backend, which gpu-backend names (whisper-gpu.sh).
+WHISPER_GPU = "/opt/whisper/gpu/whisper-cli"
+WHISPER_GPU_BACKEND = Path("/opt/whisper/gpu-backend")
+GPU_WORK_MIB = 1200  # buffers of the decoder and the word timing beside the weights
 BEAT_TOOL = Path(__file__).parent.parent / "audio_tools" / "beat.mjs"
 RATE = 16000
 WINDOW = 14.0
@@ -408,12 +414,14 @@ def _enhance(job: Job, status: JobStatus, folder: Path, low: int, high: int):
 class _WhisperProgress:
     """Track the original recording and the second pass's audio inputs."""
 
-    def __init__(self, status: JobStatus, low: int, duration: float, clips: int, *, separated: bool = False):
+    def __init__(self, status: JobStatus, low: int, duration: float, clips: int, *, separated: bool = False,
+                 require_gpu: bool = False):
         self.status = status
         self.low = low
         self.duration = duration
         self.clips = clips
         self.separated = separated
+        self.require_gpu = require_gpu
         # Each short clip needs one encoder pass. Estimate the full mix's share in 30-second blocks.
         full_passes = max(1, math.ceil(duration / 30))
         second_passes = full_passes if separated else clips
@@ -421,6 +429,10 @@ class _WhisperProgress:
         self.index = -1
 
     def __call__(self, line: str) -> None:
+        # whisper.cpp can continue with the CPU backend after a failed GPU initialisation.
+        if self.require_gpu and line.startswith(("whisper_backend_init_gpu: no GPU found",
+                                                "whisper_backend_init_gpu: failed to initialize ")):
+            raise RuntimeError("Whisper could not initialise the GPU: " + line.partition(": ")[2])
         if line.startswith("main: processing '"):
             self.index += 1
             progress = 0
@@ -444,10 +456,37 @@ class _WhisperProgress:
                                detail=f"Clip {self.index} / {self.clips} · {progress}%")
 
 
+def _whisper_gpu(setting: str, size: int, status: JobStatus, lister) -> Optional[int]:
+    """The GPU that Whisper should run on (its index within the backend), None for the CPU.
+
+    ``auto`` takes the GPU with the most free memory if the model fits in it; ``gpu`` takes that GPU
+    whatever is free, and fails without one.
+    """
+    if setting == "cpu":
+        return None
+    try:
+        backend = WHISPER_GPU_BACKEND.read_text(encoding="utf-8").strip()
+    except OSError:
+        backend = ""
+    devices = [device for device in lister() if device.backend == backend] if backend else []
+    if not devices:
+        if setting == "gpu":
+            raise RuntimeError("Whisper has no GPU to run on (set the Whisper device to Auto or CPU)")
+        return None
+    best = max(devices, key=lambda device: device.free_mib)
+    needed = math.ceil(size / 1024 ** 2) + GPU_WORK_MIB
+    if setting == "auto" and best.free_mib < needed:
+        status.log(f"Whisper runs on the CPU: it needs about {needed} MiB of GPU memory, "
+                   f"{best.free_mib} MiB is free")
+        return None
+    return int(re.search(r"\d*$", best.name)[0] or 0)
+
+
 class SongRunner:
-    def __init__(self, models: ModelStore, review=None):
+    def __init__(self, models: ModelStore, review=None, devices=llm.list_devices):
         self.models = models
         self.review = review
+        self.devices = devices
 
     def _audio_model(self, group, name, job: Job, status: JobStatus, low: int, high: int) -> List[Path]:
         files = self.models.files(group, name)
@@ -495,15 +534,32 @@ class SongRunner:
                     clip.writeframes(pcm[i:stop].tobytes())
                 windows.append((i / RATE, stop / RATE, path))
         language = job.options["audio_language"]
-        args = [WHISPER, "-m", str(model), "-l", language, "-t", str(min(8, os.cpu_count() or 1)),
+        args = ["-m", str(model), "-l", language, "-t", str(min(8, os.cpu_count() or 1)),
                 "-ojf", "-mc", "0", "-nfa", "-dtw", whisper["dtw"], "-pp"]
         for path in [whole] + ([vocals] if vocals is not None else [path for _, _, path in windows]):
             args.extend(("-f", str(path)))
-        status.log(f"Transcribing with Whisper {whisper['label']}")
-        status.report(whisper_start, "load-whisper")
-        _run(args, status, job.work_dir / "whisper.txt", job.work_dir / "whisper.log", "Whisper could not read the singing",
-             timeout=max(240, 6 * duration),
-             on_progress=_WhisperProgress(status, whisper_start, duration, len(windows), separated=vocals is not None))
+        device_setting = job.options.get("audio_whisper_device") or "auto"
+        gpu = _whisper_gpu(device_setting, whisper["size"], status, self.devices)
+
+        def transcribe(device: Optional[int]) -> None:
+            status.check()
+            status.log(f"Transcribing with Whisper {whisper['label']} on the {'CPU' if device is None else 'GPU'}")
+            status.report(whisper_start, "load-whisper")
+            command, env = [WHISPER], None
+            if device is not None:
+                command, env = [WHISPER_GPU, "-dev", str(device)], llm.server_environment(WHISPER_GPU)
+            _run(command + args, status, job.work_dir / "whisper.txt", job.work_dir / "whisper.log",
+                 "Whisper could not read the singing", timeout=max(240, 6 * duration), env=env,
+                 on_progress=_WhisperProgress(status, whisper_start, duration, len(windows),
+                                              separated=vocals is not None, require_gpu=device is not None))
+
+        try:
+            transcribe(gpu)
+        except (OSError, RuntimeError) as exc:
+            if gpu is None or device_setting == "gpu":
+                raise
+            status.log(f"Whisper failed on the GPU, trying the CPU: {exc}")
+            transcribe(None)
         status.report(89, "align-lyrics")
         continuous = json.loads(whole.with_suffix(".wav.json").read_text(encoding="utf-8"))
         raw = _read_words(continuous, 0, duration)

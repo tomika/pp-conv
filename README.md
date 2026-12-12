@@ -93,7 +93,7 @@ Choose or drop a recording on the Jobs page, or submit it over REST with `auto` 
 In automatic mode the service selects `audio-song` when FFmpeg finds an audio stream, even if
 the file has no extension or the upload uses a generic content type. FFmpeg decodes the first
 audio stream. This covers self-contained recordings such as M4A, AAC, Opus and WMA as well as
-video containers such as MP4 and WebM. Chordino estimates the harmony. The CPU build of `whisper.cpp` compares
+video containers such as MP4 and WebM. Chordino estimates the harmony. `whisper.cpp` compares
 a continuous transcript to overlapping windows with stereo centre enhancement. The writer places
 chords in the lyrics and writes instrumental sections as grids. Review the words, chord names and
 section boundaries against the recording. The syllable start times are estimated within words.
@@ -115,6 +115,14 @@ limit the job to local model files.
 | Medium Q5_0 | `medium` | `ggml-medium-q5_0.bin` | 539 MB |
 | Large v3 Turbo Q5_0 (default) | `large-v3-turbo` | `ggml-large-v3-turbo-q5_0.bin` | 574 MB |
 | Large v3 Q5_0 | `large-v3` | `ggml-large-v3-q5_0.bin` | 1.08 GB |
+
+**Whisper device** (`audio_whisper_device`) chooses where the transcription runs. `auto`, the
+default, uses the GPU when the model and its work buffers (about 1.2 GB beside the file size) fit
+in its free memory, and the CPU otherwise or when the GPU run fails. `gpu` requires the GPU, and
+`cpu` leaves it alone. The image has the GPU build for the backend of its base image (CUDA or
+Vulkan); an image on the CPU-only base has none. The CUDA build of `whisper.cpp` uses CUDA 13: it
+needs an NVIDIA driver 580 or newer and a Turing or later card (GTX 16xx, RTX 20xx and up). With
+an older driver or card Whisper runs on the CPU, while the vision model still uses the GPU.
 
 The default singing language is Hungarian.
 Use the optional `audio_lyrics` switch to align known lyrics to the recognised words. With valid

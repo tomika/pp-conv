@@ -34,6 +34,28 @@
         }
       }
     },
+    "whisper-cpp-cuda": {
+      "version": "1.9.6",
+      "license": "MIT",
+      "home": "https://github.com/ggml-org/whisper.cpp/pkgs/container/whisper.cpp",
+      "files": {
+        "linux-x86_64": {
+          "url": "https://ghcr.io/v2/ggml-org/whisper.cpp/blobs/sha256:e4ad318567f3039d115e72bf8b46ef6d86467527423514644b1b3a64a1027ba1",
+          "sha256": "e4ad318567f3039d115e72bf8b46ef6d86467527423514644b1b3a64a1027ba1"
+        }
+      }
+    },
+    "whisper-cpp-vulkan": {
+      "version": "1.9.6",
+      "license": "MIT",
+      "home": "https://github.com/ggml-org/whisper.cpp/pkgs/container/whisper.cpp",
+      "files": {
+        "linux-x86_64": {
+          "url": "https://ghcr.io/v2/ggml-org/whisper.cpp/blobs/sha256:ab087851874fdbc5b59d2fa80be8b5fe9848e3dead75146f14db8e5b37422328",
+          "sha256": "ab087851874fdbc5b59d2fa80be8b5fe9848e3dead75146f14db8e5b37422328"
+        }
+      }
+    },
     "chordino": {
       "version": "4c5f214a75cb354f8d8c933e161377c5b4d83713",
       "license": "GPL-2.0-or-later",

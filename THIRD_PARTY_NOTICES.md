@@ -17,7 +17,10 @@ third-party software, each under its own license.
 
 - [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6) (MIT), with its license
   installed in `/opt/whisper/`. The selected [Whisper weights](https://huggingface.co/ggerganov/whisper.cpp)
-  are downloaded separately at run time.
+  are downloaded separately at run time. The GPU build of `whisper-cli` and its ggml libraries come
+  from the project's official CUDA or Vulkan image. An image on a CUDA base also installs the
+  CUDA 13 runtime and cuBLAS from NVIDIA's repository, under the
+  [NVIDIA CUDA Toolkit EULA](https://docs.nvidia.com/cuda/eula/).
 - [Demucs ONNX](https://github.com/HRSadeghi/demucs-onnx/tree/757ab9face37c20edd2e08ac82410da82320763b)
   and [ONNX Runtime](https://onnxruntime.ai/) (MIT) for optional vocal separation, with licenses
   installed in `/opt/demucs/`. The [HTDemucs Fine-tuned vocal weights](https://huggingface.co/HRSadeghi/demucs-onnx/blob/9128f6ee0f1b8e333b5b8d12613aefb3bebc249a/htdemucs_ft_3.onnx)

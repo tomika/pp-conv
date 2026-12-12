@@ -125,6 +125,8 @@ AUDIO_OPTIONS = [
            "Audio", AUDIO_OPERATIONS, multiline=True, max_length=40000, request_only=True),
     Option("audio_whisper_model", "choice", "Whisper model", "Model for singing transcription",
            "Audio", ("audio-song",), default=DEFAULT_WHISPER_MODEL),
+    Option("audio_whisper_device", "choice", "Whisper device", "Auto: GPU if enough of its memory is free",
+           "Audio", ("audio-song",), default="auto", values=("auto", "gpu", "cpu")),
     Option("audio_language", "text", "Singing language", "Whisper language code, e.g. hu, en or auto",
            "Audio", ("audio-song",), default="hu",
            check=lambda value: None if re.fullmatch(r"(?:auto|[a-z]{2,3})", value) else "use a Whisper language code"),
@@ -310,6 +312,9 @@ def describe(catalogue: Mapping, installed: Mapping[str, List[str]], backends: O
         if option.values and "values" not in entry:
             entry["values"] = [{"value": value, "label": value.replace("-", " ").capitalize()}
                                for value in option.values]
+        if option.id == "audio_whisper_device":
+            entry["values"] = [{"value": value, "label": label}
+                               for value, label in (("auto", "Auto"), ("gpu", "GPU"), ("cpu", "CPU"))]
         if option.id == "audio_whisper_model":
             entry["values"] = [{"value": name, "label": model["label"],
                                 "description": (f"{model['size'] / 1e9:.2f} GB" if model["size"] >= 1e9

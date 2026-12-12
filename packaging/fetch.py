@@ -41,6 +41,17 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def registry_token(url: str) -> str:
+    """The anonymous pull token a layer of a public ghcr.io image needs; "" for other URLs."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.netloc != "ghcr.io" or "/blobs/" not in parts.path:
+        return ""
+    repository = parts.path[len("/v2/"):].partition("/blobs/")[0]
+    address = "https://ghcr.io/token?scope=repository:%s:pull" % repository
+    with urllib.request.urlopen(address, timeout=120) as response:
+        return json.load(response)["token"]
+
+
 def fetch(name: str, platform: str, dest: Path) -> Path:
     """Return the verified local copy of artifact ``name`` for ``platform``."""
     pinned = entry(name, platform)
@@ -53,6 +64,9 @@ def fetch(name: str, platform: str, dest: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     print("fetch: %s" % pinned["url"], file=sys.stderr, flush=True)
     request = urllib.request.Request(pinned["url"], headers={"User-Agent": "pp-conv-build"})
+    token = registry_token(pinned["url"])
+    if token:  # not for the storage server the registry redirects to
+        request.add_unredirected_header("Authorization", "Bearer " + token)
     with tempfile.TemporaryDirectory(dir=dest) as work:
         part = Path(work) / filename
         with urllib.request.urlopen(request, timeout=120) as response, part.open("wb") as out:

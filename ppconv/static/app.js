@@ -9,7 +9,7 @@ const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selec
 const AUDIO_OPERATION = "audio-chords";
 const SONG_OPERATION = "audio-song";
 const OPERATION_LABELS = {
-  auto: "Automatic (.chp, .zip or .mxl)",
+  auto: "Automatic (pictures, PDF, audio, video)",
   chords: "Chords → ChordPro (.chp)",
   "chords-split": "Chords, one file per song (.zip)",
   score: "Sheet music → MusicXML (.mxl)",
@@ -431,6 +431,7 @@ function selectOperationForFiles() {
     if (!audioOperation(select.value)) {
       select.value = defaultAudioOperation();
       suggestedAudioOperation = true;
+      if (select.value === SONG_OPERATION) $("#job-options-box").open = true;
     }
   } else if (audioOperation(select.value)) {
     select.value = state.caps.defaultOperation || "auto";
@@ -470,6 +471,7 @@ $("#operation").addEventListener("change", () => {
   const operation = $("#operation").value;
   if (!audioOperation(operation)) localStorage.setItem("ppconv-operation", operation);
   renderJobForm();
+  if (operation === SONG_OPERATION) $("#job-options-box").open = true;
 });
 $("#show-advanced-job").addEventListener("change", (event) => jobForm.setAdvanced(event.target.checked));
 

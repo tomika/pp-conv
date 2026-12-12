@@ -42,7 +42,6 @@ OPERATIONS = {
     "chords": Operation("chords", ".chp", CHP_TYPE, "llm", CHORD_INPUTS, "pic2chp"),
     "chords-split": Operation("chords-split", ".zip", ZIP_TYPE, "llm", CHORD_INPUTS, "pic2chp"),
     "score": Operation("score", ".mxl", MXL_TYPE, "omr", SCORE_INPUTS, "pic2mxl"),
-    "audio-chords": Operation("audio-chords", ".chp", CHP_TYPE, "audio", AUDIO_INPUTS, "chordino"),
     "audio-song": Operation("audio-song", ".chp", CHP_TYPE, "audio", AUDIO_INPUTS, "whisper+chordino"),
 }
 AUTO_OUTPUTS = [".chp", ".zip", ".mxl"]

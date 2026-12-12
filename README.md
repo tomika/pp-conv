@@ -16,7 +16,6 @@ wslc; there are no native builds).
 | `chords-split` | the same, a page (or PDF) with several songs | ZIP, one `.chp` per song |
 | `score` | sheet music picture or PDF | compressed MusicXML (`.mxl`) |
 | `audio-song` | Audio or video file with a decodable audio stream, up to 15 minutes | ChordPro draft with lyrics, chords and instrumental grids (`.chp`) |
-| `audio-chords` | The same audio formats | ChordPro chord grid (`.chp`) |
 
 Reading a song sheet needs a vision model, and starting llama-server with a model takes from
 seconds to minutes. The service keeps **one llama-server running** between requests; it is
@@ -136,20 +135,17 @@ The experimental singing pipeline has two optional switches.
   same cache as the picture converter. If the required files are unavailable offline, the job
   retains the Whisper reading.
 
-With **Keep files**, `singing.json` includes the timestamped words before and after review, vocal
-regions and the review candidates with their decisions. Supplied lyrics still take priority when
-they align to the recording.
-
-**Audio → chords** selects the CPU chord-only route. Plain lyrics in this route appear below the
-grid. **Keep files** includes `chords.json` with chord start/end times and, for the full song,
-`beats.json` and the timestamped singing analysis when available.
+With **Keep files**, the job preserves the chord timings in `chords.json`, the beat analysis in
+`beats.json` and, when available, the timestamped singing analysis in `singing.json`. This includes
+the vocal regions and any Whisper readings and review decisions. Supplied lyrics take priority
+when they align to the recording.
 
 ```sh
 curl -F file=@song.mp3 -F operation=audio-song http://127.0.0.1:8787/api/convert -o song.chp
 curl -F file=@song.mp3 -F operation=audio-song \
      -F 'options={"audio_vocal_filter":true,"audio_lyric_review":true,"keep":true}' \
      http://127.0.0.1:8787/api/convert -o song.chp
-curl -F file=@song.flac -F operation=audio-chords \
+curl -F file=@song.flac -F operation=audio-song \
      -F 'options={"keep":true,"audio_lyrics":"[00:02.30]First line\n[00:07.10]Second line"}' \
      http://127.0.0.1:8787/api/convert -o song.chp
 ```

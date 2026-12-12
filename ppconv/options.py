@@ -22,7 +22,7 @@ from pic2mxl_core import engine as mxl_engine
 
 CHORD_OPERATIONS = ("chords", "chords-split")
 SCORE_OPERATIONS = ("score",)
-AUDIO_OPERATIONS = ("audio-chords", "audio-song")
+AUDIO_OPERATIONS = ("audio-song",)
 ALL_OPERATIONS = CHORD_OPERATIONS + SCORE_OPERATIONS + AUDIO_OPERATIONS
 DEFAULT_WHISPER_MODEL = "large-v3-turbo"
 # Switches that decide how llama-server runs: a different value loads the model again.

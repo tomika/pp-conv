@@ -6,14 +6,12 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
-const AUDIO_OPERATION = "audio-chords";
 const SONG_OPERATION = "audio-song";
 const OPERATION_LABELS = {
   auto: "Automatic (pictures, PDF, audio, video)",
   chords: "Chords → ChordPro (.chp)",
   "chords-split": "Chords, one file per song (.zip)",
   score: "Sheet music → MusicXML (.mxl)",
-  "audio-chords": "Audio → chords (.chp)",
   "audio-song": "Audio → lyrics and chords (.chp)",
 };
 const STAGE_LABELS = {
@@ -407,17 +405,13 @@ let selectedFiles = [];
 let suggestedAudioOperation = false;
 
 function audioOperation(id) {
-  return id === AUDIO_OPERATION || id === SONG_OPERATION;
-}
-
-function defaultAudioOperation() {
-  return state.caps?.operations.some((op) => op.id === SONG_OPERATION) ? SONG_OPERATION : AUDIO_OPERATION;
+  return id === SONG_OPERATION;
 }
 
 function isAudioFile(file) {
   const name = file.name.toLowerCase();
   const operations = state.caps?.operations || [];
-  const audio = operations.find((op) => op.id === AUDIO_OPERATION)?.input || [];
+  const audio = operations.find((op) => op.id === SONG_OPERATION)?.input || [];
   if (/^(audio|video)\//i.test(file.type) || audio.some((suffix) => name.endsWith(suffix))) return true;
   const pictures = operations.find((op) => op.id === "auto")?.input || [];
   return !pictures.some((suffix) => name.endsWith(suffix)) &&
@@ -429,9 +423,9 @@ function selectOperationForFiles() {
   const select = $("#operation");
   if (selectedFiles.every(isAudioFile)) {
     if (!audioOperation(select.value)) {
-      select.value = defaultAudioOperation();
+      select.value = SONG_OPERATION;
       suggestedAudioOperation = true;
-      if (select.value === SONG_OPERATION) $("#job-options-box").open = true;
+      $("#job-options-box").open = true;
     }
   } else if (audioOperation(select.value)) {
     select.value = state.caps.defaultOperation || "auto";
@@ -482,13 +476,12 @@ $("#convert-form").addEventListener(
     const operation = $("#operation").value;
     const automatic = operation === "auto" || suggestedAudioOperation;
     const pictureOperation = audioOperation(operation) ? "auto" : operation;
-    const soundOperation = audioOperation(operation) ? operation : defaultAudioOperation();
     const options = jobForm.read();
     const button = $("#convert-button");
     button.disabled = true;
     try {
       for (const file of selectedFiles) {
-        const fileOperation = automatic ? "auto" : (isAudioFile(file) ? soundOperation : pictureOperation);
+        const fileOperation = automatic ? "auto" : (isAudioFile(file) ? SONG_OPERATION : pictureOperation);
         const fileOptions = Object.fromEntries(optionsFor(fileOperation)
           .filter(({ id }) => Object.hasOwn(options, id)).map(({ id }) => [id, options[id]]));
         const form = new FormData();

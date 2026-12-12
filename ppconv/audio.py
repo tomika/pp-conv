@@ -201,7 +201,7 @@ def make_chart(title: str, changes: Sequence[Change], duration: float, lyrics: s
 
 
 class AudioRunner:
-    def __init__(self, song=None):
+    def __init__(self, song):
         self.song = song
 
     def _recognize(self, job: Job, status: JobStatus, decoded: Path) -> Tuple[List[Change], float]:
@@ -225,7 +225,7 @@ class AudioRunner:
         if duration < 0.5:
             raise ValueError("the recording is too short to find chords")
         status.log("Decoded %.1f seconds of audio" % duration)
-        status.report(5 if job.route == "audio-song" else 15, "recognize-audio-chords")
+        status.report(5, "recognize-audio-chords")
         raw = work / "chordino.txt"
         _run([CHORDINO, str(decoded)], status, raw, work / "chordino.log", "Chordino could not analyse the audio")
         return read_changes(raw.read_text(encoding="utf-8"), duration), duration
@@ -235,20 +235,11 @@ class AudioRunner:
         with TemporaryDirectory(dir=job.folder) as temp:
             decoded = Path(temp) / "audio.wav"
             changes, duration = self._recognize(job, status, decoded)
-            if job.route == "audio-song":
-                result = self.song(job, status, decoded, changes, duration)
-            else:
-                result = None
+            result = self.song(job, status, decoded, changes, duration)
         status.report(98, "write")
         status.log("Chordino found %d chord segments" % sum(bool(change.chord) for change in changes))
         if job.options.get("keep"):
             write_json(job.work_dir / "chords.json", {"duration": duration, "segments": [
                 {"start": change.time, "end": changes[index + 1].time if index + 1 < len(changes) else duration,
                  "chord": change.chord or None} for index, change in enumerate(changes)]})
-        if result is None:
-            lyrics = job.options.get("audio_lyrics") or ""
-            result, aligned = make_chart(Path(job.name).stem, changes, duration, lyrics)
-            if lyrics:
-                status.log("Placed chords using the supplied lyric timestamps" if aligned
-                           else "Kept the lyrics below the chord grid because usable timestamps were missing")
         return result.encode("utf-8")

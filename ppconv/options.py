@@ -239,7 +239,7 @@ def normalize(values: Any, catalogue: Mapping, operation: Optional[str] = None) 
         if option.request_only and operation is None:
             errors.append("%s must be sent with operation %s" % (key, ", ".join(option.operations)))
             continue
-        if operation and operation not in option.operations:
+        if operation and operation != "auto" and operation not in option.operations:
             errors.append("%s does not apply to the %s operation" % (key, operation))
             continue
         if value is None or (isinstance(value, str) and not value.strip() and option.kind != "flag"):
@@ -315,11 +315,9 @@ def describe(catalogue: Mapping, installed: Mapping[str, List[str]], backends: O
                                 "description": (f"{model['size'] / 1e9:.2f} GB" if model["size"] >= 1e9
                                                 else f"{model['size'] / 1e6:.0f} MB")}
                                for name, model in whisper_models(catalogue).items()]
-        entry["operations"] = list(option.operations)
+        entry["operations"] = ["auto", *option.operations]
         if option.request_only:
             entry["requestOnly"] = True
-        elif any(op in CHORD_OPERATIONS + SCORE_OPERATIONS for op in option.operations):
-            entry["operations"].insert(0, "auto")  # auto: when the picture needs it
         entry["scope"] = option.scope
         result.append(entry)
     return result

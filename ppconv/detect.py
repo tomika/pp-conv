@@ -33,6 +33,35 @@ PDF_DETECT_DPI = 200  # a printed staff's lines are 10+ pixels apart at this res
 PDF_DETECT_PAGES = 3  # a PDF with staves on one of its first pages is sheet music
 
 
+def sniff(data: bytes) -> Optional[str]:
+    """Recognise common file signatures before running a decoder."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if data.startswith(b"%PDF-"):
+        return ".pdf"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data[:4] in (b"II*\x00", b"MM\x00*"):
+        return ".tiff"
+    if data.startswith(b"BM"):
+        return ".bmp"
+    if data[:4] in (b"RIFF", b"RF64", b"BW64") and data[8:12] == b"WAVE":
+        return ".wav"
+    if data.startswith(b"fLaC"):
+        return ".flac"
+    if data[4:12] == b"ftypM4A ":
+        return ".m4a"
+    if data.startswith(b"ID3") or (len(data) >= 4 and data[0] == 0xff and data[1] & 0xe6 == 0xe2
+                                   and data[1] & 0x18 != 0x08 and data[2] >> 4 not in (0, 15)
+                                   and data[2] & 0x0c != 0x0c):
+        return ".mp3"
+    return None
+
+
 @dataclass
 class Verdict:
     kind: str  # "score" or "chords"

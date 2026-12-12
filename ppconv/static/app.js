@@ -17,7 +17,7 @@ const OPERATION_LABELS = {
   "audio-song": "Audio → lyrics and chords (.chp)",
 };
 const STAGE_LABELS = {
-  queued: "waiting", starting: "starting", detect: "looking at the picture", plan: "planning", "download-model": "downloading the model",
+  queued: "waiting", starting: "starting", detect: "identifying the input", plan: "planning", "download-model": "downloading the model",
   "load-model": "loading the model", "prepare-image": "preparing the picture", prompt: "reading the picture",
   generate: "writing the answer", "process-result": "processing", "align-chords": "placing the chords",
   "find-score-excerpts": "looking for score excerpts", "place-score-excerpts": "placing score excerpts",
@@ -404,6 +404,7 @@ async function loadCapabilities() {
 // ------------------------------------------------------------------------------ conversion form
 
 let selectedFiles = [];
+let suggestedAudioOperation = false;
 
 function audioOperation(id) {
   return id === AUDIO_OPERATION || id === SONG_OPERATION;
@@ -427,9 +428,13 @@ function selectOperationForFiles() {
   if (!state.caps || !selectedFiles.length) return;
   const select = $("#operation");
   if (selectedFiles.every(isAudioFile)) {
-    if (!audioOperation(select.value)) select.value = defaultAudioOperation();
+    if (!audioOperation(select.value)) {
+      select.value = defaultAudioOperation();
+      suggestedAudioOperation = true;
+    }
   } else if (audioOperation(select.value)) {
     select.value = state.caps.defaultOperation || "auto";
+    suggestedAudioOperation = false;
   }
 }
 
@@ -461,6 +466,7 @@ drop.addEventListener("drop", (event) => {
   chooseFiles(event.dataTransfer.files);
 });
 $("#operation").addEventListener("change", () => {
+  suggestedAudioOperation = false;
   const operation = $("#operation").value;
   if (!audioOperation(operation)) localStorage.setItem("ppconv-operation", operation);
   renderJobForm();
@@ -472,6 +478,7 @@ $("#convert-form").addEventListener(
   guard(async (event) => {
     event.preventDefault();
     const operation = $("#operation").value;
+    const automatic = operation === "auto" || suggestedAudioOperation;
     const pictureOperation = audioOperation(operation) ? "auto" : operation;
     const soundOperation = audioOperation(operation) ? operation : defaultAudioOperation();
     const options = jobForm.read();
@@ -479,7 +486,7 @@ $("#convert-form").addEventListener(
     button.disabled = true;
     try {
       for (const file of selectedFiles) {
-        const fileOperation = isAudioFile(file) ? soundOperation : pictureOperation;
+        const fileOperation = automatic ? "auto" : (isAudioFile(file) ? soundOperation : pictureOperation);
         const fileOptions = Object.fromEntries(optionsFor(fileOperation)
           .filter(({ id }) => Object.hasOwn(options, id)).map(({ id }) => [id, options[id]]));
         const form = new FormData();
@@ -537,7 +544,7 @@ function jobElement(job) {
 function operationText(job) {
   if (job.operation !== "auto") return job.operation;
   if (!job.route) return job.state === "queued" || job.state === "running" ? "auto: looking…" : "auto";
-  const kind = job.route === "score" ? "sheet music" : "song sheet";
+  const kind = { score: "sheet music", "audio-song": "audio", "chords-auto": "song sheet" }[job.route] || job.route;
   const output = job.state === "done" ? " → " + job.resultName.split(".").pop() : "";
   return "auto: " + kind + output;
 }
@@ -555,7 +562,7 @@ function updateJob(element, job) {
   stateEl.textContent = stateText;
   let stage = STAGE_LABELS[job.stage] ??
     (job.stage.startsWith("score-excerpts-audiveris-") ? "recognising a score excerpt" : job.stage);
-  const audio = audioOperation(job.operation);
+  const audio = audioOperation(job.route || job.operation);
   if (job.state === "queued" && job.position) stage = "#" + job.position + " in line";
   if (job.state === "running") {
     stage = [stage, job.stageDetail, job.percent + (audio ? "% overall" : "%")].filter(Boolean).join(" · ");

@@ -11,7 +11,7 @@ wslc; there are no native builds).
 
 | Operation | Input | Output |
 |---|---|---|
-| `auto` (the default) | any of the pictures below, or a PDF | decided by the picture: `.mxl` for sheet music, `.chp` for a song sheet, a ZIP with one `.chp` per song when the page holds several |
+| `auto` (the default) | any picture, PDF or recording below | `.mxl` for sheet music, `.chp` for a song sheet or recording, a ZIP with one `.chp` per song when a page holds several |
 | `chords` | photo, scan or screenshot of lyrics with chords, or a PDF of them (up to 12 pages) | ChordPro page (`.chp`) |
 | `chords-split` | the same, a page (or PDF) with several songs | ZIP, one `.chp` per song |
 | `score` | sheet music picture or PDF | compressed MusicXML (`.mxl`) |
@@ -75,7 +75,8 @@ ZIP. A PDF is judged by its first three pages, rendered with Poppler at 200 DPI 
 is one picture at most at its own resolution): staves on one of them make it sheet music
 (Audiveris reads the PDF itself), otherwise it is a song sheet. A short music excerpt below a
 substantial body of lyrics stays on the song sheet route. A PDF that Poppler cannot render
-goes to Audiveris. The job tells what was decided: `route` (`score` or `chords-auto`),
+goes to Audiveris. An upload with an audio stream takes the `audio-song` route. The job reports
+the chosen `route` (`score`, `chords-auto` or `audio-song`),
 `detected` (kind, number of staves, line spacing, reason) and the result's name and media
 type. Ruled paper, chord diagrams and lyric text are not taken for staves; when
 the guess is wrong, ask for the operation explicitly.
@@ -89,8 +90,9 @@ Any other GGUF vision model of Hugging Face can be added there too.
 
 ## Audio song conversion
 
-Choose or drop a recording on the Jobs page to select **Audio → lyrics and chords**, or submit
-`audio-song` over REST. FFmpeg detects the uploaded format from its contents and decodes the first
+Choose or drop a recording on the Jobs page, or submit it over REST with `auto` or `audio-song`.
+In automatic mode the service selects `audio-song` when FFmpeg finds an audio stream, even if
+the file has no extension or the upload uses a generic content type. FFmpeg decodes the first
 audio stream. This covers self-contained recordings such as M4A, AAC, Opus and WMA as well as
 video containers such as MP4 and WebM. Chordino estimates the harmony. The CPU build of `whisper.cpp` compares
 a continuous transcript to overlapping windows with stereo centre enhancement. The writer places

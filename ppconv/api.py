@@ -8,6 +8,7 @@ from typing import Dict, Optional, Tuple
 
 from . import VERSION
 from .app import Service
+from .detect import sniff
 from .jobs import Job
 from .models import ModelError
 from .web import (FORMAT_TYPES, HttpError, Request, Response, attachment, integer, json_response, parse_multipart,
@@ -71,9 +72,11 @@ def _upload(service: Service, request: Request) -> Tuple[str, bytes, str, str, D
             fields[key] = request.query[key]
     if len(data) > limit:
         raise HttpError(413, "the file is larger than %d MB" % (limit // MB))
-    operation = fields.get("operation") or "auto"  # without one, the picture decides
+    operation = fields.get("operation") or "auto"
     name = fields.get("name") or filename or ""
     input_format = picture_format(fields.get("format"), name or filename, media_type, data)
+    if operation == "auto":
+        input_format = sniff(data) or input_format
     raw = fields.get("options") or ""
     try:
         options = json.loads(raw) if raw.strip() else {}
@@ -135,7 +138,7 @@ def convert(service: Service, request: Request) -> Response:
 def _result(service: Service, job: Job, request: Request, headers: Dict[str, str]) -> Response:
     if job.state == "done":
         headers["Content-Disposition"] = attachment(job.result_name, request.query.get("inline") == "1")
-        return Response(job.result_path.read_bytes(), job.operation.media_type, 200, headers)
+        return Response(job.result_path.read_bytes(), job.media_type, 200, headers)
     status = {"failed": 422, "cancelled": 409}.get(job.state, 409)
     return json_response(dict(_job_public(service, job), error=job.error or "the job is %s" % job.state),
                          status, headers)

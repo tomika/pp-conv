@@ -96,8 +96,8 @@ class Service:
     def submit(self, operation: str, data: bytes, input_format: str, name: str, raw_options,
                source: str, client: str) -> Job:
         concrete = operation in OPERATIONS and operation != "auto"
-        request = opts.normalize(raw_options, self.catalogue, operation if concrete else None)
-        values = self.effective(request, operation) if concrete else {}  # auto: once the picture is known
+        request = opts.normalize(raw_options, self.catalogue, operation if operation in OPERATIONS else None)
+        values = self.effective(request, operation) if concrete else {}  # auto: once the route is known
         asked = {key: value for key, value in request.items() if value is not None}
         return self.jobs.submit(operation, data, input_format, name, values, asked, source, client)
 

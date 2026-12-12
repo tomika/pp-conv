@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 from . import VERSION
+from .detect import sniff
 from .jobs import JobError
 from .models import InUse, ModelError
 from .options import OptionError
@@ -108,35 +109,6 @@ def parse_multipart(body: bytes, content_type: str) -> Dict[str, Tuple[Optional[
         filename = disposition.get_filename()
         fields[name] = (filename, headers.get("content-type", "text/plain").split(";")[0].strip().lower(), content)
     return fields
-
-
-def sniff(data: bytes) -> Optional[str]:
-    """The file format from its first bytes."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return ".jpg"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return ".gif"
-    if data.startswith(b"%PDF-"):
-        return ".pdf"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    if data[:4] in (b"II*\x00", b"MM\x00*"):
-        return ".tiff"
-    if data.startswith(b"BM"):
-        return ".bmp"
-    if data[:4] in (b"RIFF", b"RF64", b"BW64") and data[8:12] == b"WAVE":
-        return ".wav"
-    if data.startswith(b"fLaC"):
-        return ".flac"
-    if data[4:12] == b"ftypM4A ":
-        return ".m4a"
-    if data.startswith(b"ID3") or (len(data) >= 4 and data[0] == 0xff and data[1] & 0xe6 == 0xe2
-                                   and data[1] & 0x18 != 0x08 and data[2] >> 4 not in (0, 15)
-                                   and data[2] & 0x0c != 0x0c):
-        return ".mp3"
-    return None
 
 
 def picture_format(explicit: Optional[str], filename: Optional[str], media_type: Optional[str], data: bytes) -> str:

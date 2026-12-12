@@ -86,6 +86,19 @@ def _audio_time(seconds: float) -> str:
     return f"{minutes}:{seconds:02d}"
 
 
+def has_audio_stream(job: Job, status: JobStatus) -> bool:
+    """Probe the first audio stream on the detection queue without decoding the entire file."""
+    streams = job.work_dir / "audio-stream.txt"
+    try:
+        _run(["ffprobe", "-v", "error", *MEDIA_INPUT, "-select_streams", "a:0",
+              "-show_entries", "stream=index", "-of", "csv=p=0"], status, streams,
+             job.work_dir / "audio-probe.log", "Could not read the media streams",
+             timeout=15, input_file=job.input_path)
+    except RuntimeError:
+        return False
+    return bool(streams.read_bytes().strip())
+
+
 def _transfer_detail(done: int, total: int) -> str:
     unit, scale = ("GB", 10 ** 9) if total >= 10 ** 9 else ("MB", 10 ** 6)
     return f"{done / scale:.1f} / {total / scale:.1f} {unit}"
@@ -212,7 +225,7 @@ class AudioRunner:
         if duration < 0.5:
             raise ValueError("the recording is too short to find chords")
         status.log("Decoded %.1f seconds of audio" % duration)
-        status.report(5 if job.operation.id == "audio-song" else 15, "recognize-audio-chords")
+        status.report(5 if job.route == "audio-song" else 15, "recognize-audio-chords")
         raw = work / "chordino.txt"
         _run([CHORDINO, str(decoded)], status, raw, work / "chordino.log", "Chordino could not analyse the audio")
         return read_changes(raw.read_text(encoding="utf-8"), duration), duration
@@ -222,7 +235,7 @@ class AudioRunner:
         with TemporaryDirectory(dir=job.folder) as temp:
             decoded = Path(temp) / "audio.wav"
             changes, duration = self._recognize(job, status, decoded)
-            if job.operation.id == "audio-song":
+            if job.route == "audio-song":
                 result = self.song(job, status, decoded, changes, duration)
             else:
                 result = None

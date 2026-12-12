@@ -18,7 +18,7 @@ from pic2mxl_core import engine as mxl_engine
 
 from . import detect, pdfpages, scoreexcerpts, scoretempo
 from . import options as opts
-from .audio import AUDIO_INPUTS
+from .audio import AUDIO_INPUTS, has_audio_stream
 from .jobs import Job, JobStatus, Operation, Result, Route
 from .llmhost import LlmHost, ServerSpec
 from .models import ModelError, ModelStore
@@ -28,6 +28,7 @@ log = logging.getLogger("pp-conv")
 
 CHORD_INPUTS = tuple(pipeline.IMAGE_SUFFIXES) + (".pdf",)  # a PDF is read page by page (pdfpages.py)
 SCORE_INPUTS = tuple(mxl_engine.IMAGE_SUFFIXES)
+PICTURE_INPUTS = tuple(sorted(set(CHORD_INPUTS) | set(SCORE_INPUTS)))
 CHORD_PDF_DPI = 300  # PDF song sheet pages are rendered at this resolution
 CHORD_PDF_PAGES = 12  # at most this many pages of a PDF are read as song sheets
 MIXED_CHORDS_END = 72
@@ -37,7 +38,7 @@ CHP_TYPE = "text/plain; charset=utf-8"
 ZIP_TYPE = "application/zip"
 MXL_TYPE = "application/vnd.recordare.musicxml"
 OPERATIONS = {
-    "auto": Operation("auto", "", "", "detect", tuple(sorted(set(CHORD_INPUTS) | set(SCORE_INPUTS))), "pp-conv"),
+    "auto": Operation("auto", "", "", "detect", PICTURE_INPUTS + AUDIO_INPUTS, "pp-conv"),
     "chords": Operation("chords", ".chp", CHP_TYPE, "llm", CHORD_INPUTS, "pic2chp"),
     "chords-split": Operation("chords-split", ".zip", ZIP_TYPE, "llm", CHORD_INPUTS, "pic2chp"),
     "score": Operation("score", ".mxl", MXL_TYPE, "omr", SCORE_INPUTS, "pic2mxl"),
@@ -55,10 +56,19 @@ ROUTE_OPTIONS["chords-auto"] = "chords-split"
 
 
 class DetectRunner:
-    """auto: decides between sheet music and a song sheet by looking at the picture (detect.py)."""
+    """Route uploaded media to audio conversion or classify its picture."""
 
     def __call__(self, job: Job, status: JobStatus) -> Route:
         status.report(1, "detect")
+        with job.input_path.open("rb") as source:
+            signature = detect.sniff(source.read(16))
+        if signature not in PICTURE_INPUTS:
+            if has_audio_stream(job, status):
+                reason = "FFmpeg found an audio stream"
+                status.log(reason)
+                return Route("audio-song", {"kind": "audio", "reason": reason})
+            if job.input_format not in PICTURE_INPUTS:
+                raise ValueError("The upload has no recognised picture or audio stream")
         verdict = detect.classify(job.input_path)
         status.log("detected %s" % verdict.reason)
         return Route("score" if verdict.kind == "score" else "chords-auto", verdict.public())

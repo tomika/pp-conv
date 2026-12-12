@@ -7,9 +7,36 @@
   "audio": {
     "hf": "ggerganov/whisper.cpp",
     "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
-    "name": "ggml-large-v3-turbo-q5_0.bin",
-    "size": 574041195,
-    "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+    "models": {
+      "small": {
+        "label": "Small Q5_1",
+        "dtw": "small",
+        "name": "ggml-small-q5_1.bin",
+        "size": 190085487,
+        "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+      },
+      "medium": {
+        "label": "Medium Q5_0",
+        "dtw": "medium",
+        "name": "ggml-medium-q5_0.bin",
+        "size": 539212467,
+        "sha256": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f"
+      },
+      "large-v3-turbo": {
+        "label": "Large v3 Turbo Q5_0",
+        "dtw": "large.v3.turbo",
+        "name": "ggml-large-v3-turbo-q5_0.bin",
+        "size": 574041195,
+        "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+      },
+      "large-v3": {
+        "label": "Large v3 Q5_0",
+        "dtw": "large.v3",
+        "name": "ggml-large-v3-q5_0.bin",
+        "size": 1081140203,
+        "sha256": "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1"
+      }
+    }
   },
   "audio_vocals": {
     "hf": "HRSadeghi/demucs-onnx",

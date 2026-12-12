@@ -101,9 +101,19 @@ The Jobs page shows the current audio stage and the work reported by each tool, 
 Demucs chunks and the current Whisper clip. The overall percentage is an estimate. Running jobs
 with a stage counter also expose its current text as `stageDetail` in the REST API.
 
-The first singing job downloads the 574 MB Whisper Large v3 Turbo model into `/data/models`. You
-can also put `ggml-large-v3-turbo-q5_0.bin` in `/import` to use a verified local copy. Enable
-**Offline** to limit the job to local model files. The default singing language is Hungarian.
+Use **Whisper model** (`audio_whisper_model`) to choose a model for a job or save a service default.
+All four presets support Hungarian. The selected model is downloaded into `/data/models` on first
+use. To import a verified local copy, put the matching file in `/import` and enable **Offline** to
+limit the job to local model files.
+
+| Model | API value | File | Download |
+|---|---|---|---|
+| Small Q5_1 | `small` | `ggml-small-q5_1.bin` | 190 MB |
+| Medium Q5_0 | `medium` | `ggml-medium-q5_0.bin` | 539 MB |
+| Large v3 Turbo Q5_0 (default) | `large-v3-turbo` | `ggml-large-v3-turbo-q5_0.bin` | 574 MB |
+| Large v3 Q5_0 | `large-v3` | `ggml-large-v3-q5_0.bin` | 1.08 GB |
+
+The default singing language is Hungarian.
 Use the optional `audio_lyrics` switch to align known lyrics to the recognised words. With valid
 LRC timestamps, the service places chords directly at the supplied times. The title and composer
 come from the audio tags or the optional overrides. If the metre estimate is weak, supply a time

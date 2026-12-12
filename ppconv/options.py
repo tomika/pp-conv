@@ -24,6 +24,7 @@ CHORD_OPERATIONS = ("chords", "chords-split")
 SCORE_OPERATIONS = ("score",)
 AUDIO_OPERATIONS = ("audio-chords", "audio-song")
 ALL_OPERATIONS = CHORD_OPERATIONS + SCORE_OPERATIONS + AUDIO_OPERATIONS
+DEFAULT_WHISPER_MODEL = "large-v3-turbo"
 # Switches that decide how llama-server runs: a different value loads the model again.
 SERVER_SCOPE = {"model", "quant", "hf", "device", "threads", "ctx", "server_args"}
 
@@ -122,6 +123,8 @@ SCORE_OPTIONS = [
 AUDIO_OPTIONS = [
     Option("audio_lyrics", "text", "Lyrics", "Paste plain lyrics or timestamped LRC text",
            "Audio", AUDIO_OPERATIONS, multiline=True, max_length=40000, request_only=True),
+    Option("audio_whisper_model", "choice", "Whisper model", "Model for singing transcription",
+           "Audio", ("audio-song",), default=DEFAULT_WHISPER_MODEL),
     Option("audio_language", "text", "Singing language", "Whisper language code, e.g. hu, en or auto",
            "Audio", ("audio-song",), default="hu",
            check=lambda value: None if re.fullmatch(r"(?:auto|[a-z]{2,3})", value) else "use a Whisper language code"),
@@ -147,6 +150,13 @@ BY_ID: Dict[str, Option] = {option.id: option for option in OPTIONS}
 BUILTIN_DEFAULTS: Dict[str, Any] = {option.id: option.default for option in OPTIONS}
 
 
+def whisper_models(catalogue: Mapping) -> Mapping:
+    audio = catalogue.get("audio", {})
+    if "name" in audio:  # Older custom catalogues pinned only Large v3 Turbo.
+        return {DEFAULT_WHISPER_MODEL: dict(audio, label="Large v3 Turbo Q5_0", dtw="large.v3.turbo")}
+    return audio.get("models", {})
+
+
 def _choices(option: Option, catalogue: Mapping) -> Optional[Iterable[str]]:
     if option.values is not None:
         return option.values
@@ -154,6 +164,8 @@ def _choices(option: Option, catalogue: Mapping) -> Optional[Iterable[str]]:
         return catalogue["models"].keys()
     if option.id == "quant":
         return {quant for preset in catalogue["models"].values() for quant in chp_store.quantizations(preset) if quant}
+    if option.id == "audio_whisper_model":
+        return whisper_models(catalogue).keys()
     return None
 
 
@@ -298,6 +310,11 @@ def describe(catalogue: Mapping, installed: Mapping[str, List[str]], backends: O
         if option.values and "values" not in entry:
             entry["values"] = [{"value": value, "label": value.replace("-", " ").capitalize()}
                                for value in option.values]
+        if option.id == "audio_whisper_model":
+            entry["values"] = [{"value": name, "label": model["label"],
+                                "description": (f"{model['size'] / 1e9:.2f} GB" if model["size"] >= 1e9
+                                                else f"{model['size'] / 1e6:.0f} MB")}
+                               for name, model in whisper_models(catalogue).items()]
         entry["operations"] = list(option.operations)
         if option.request_only:
             entry["requestOnly"] = True

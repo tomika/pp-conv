@@ -16,7 +16,8 @@ third-party software, each under its own license.
 ## Downloaded by the image build (pinned by SHA-256 in packaging/deps.json)
 
 - [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6) (MIT), with its license
-  installed in `/opt/whisper/`. The Whisper Large v3 Turbo weights are downloaded separately at run time.
+  installed in `/opt/whisper/`. The selected [Whisper weights](https://huggingface.co/ggerganov/whisper.cpp)
+  are downloaded separately at run time.
 - [Demucs ONNX](https://github.com/HRSadeghi/demucs-onnx/tree/757ab9face37c20edd2e08ac82410da82320763b)
   and [ONNX Runtime](https://onnxruntime.ai/) (MIT) for optional vocal separation, with licenses
   installed in `/opt/demucs/`. The [HTDemucs INT8 weights](https://huggingface.co/HRSadeghi/demucs-onnx)

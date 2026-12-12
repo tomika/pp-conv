@@ -16,6 +16,7 @@ from . import audio_vocals
 from .audio import MEDIA_INPUT, Change, _LITERAL, _audio_time, _lyrics_rows, _run, _transfer_detail, make_chart
 from .jobs import Job, JobStatus
 from .models import ModelError, ModelFile, ModelStore, copy_verified
+from .options import whisper_models
 from .util import write_json
 
 WHISPER = "/opt/whisper/whisper-cli"
@@ -467,7 +468,8 @@ class SongRunner:
         import numpy as np
 
         preset = self.models.catalogue["audio"]
-        model = self._model_file(preset, preset, job, status, 11, 17)
+        whisper = whisper_models(self.models.catalogue)[job.options["audio_whisper_model"]]
+        model = self._model_file(preset, whisper, job, status, 11, 17)
         status.report(18, "prepare-vocals")
         whole = folder / "song.wav"
         _run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(folder / "audio.wav"), "-ar", str(RATE), str(whole)],
@@ -508,10 +510,11 @@ class SongRunner:
                     break
         language = job.options["audio_language"]
         args = [WHISPER, "-m", str(model), "-l", language, "-t", str(min(8, os.cpu_count() or 1)),
-                "-ojf", "-mc", "0", "-nfa", "-dtw", "large.v3.turbo", "-pp"]
+                "-ojf", "-mc", "0", "-nfa", "-dtw", whisper["dtw"], "-pp"]
         args.extend(("-f", str(whole)))
         for _, _, path in windows:
             args.extend(("-f", str(path)))
+        status.log(f"Transcribing with Whisper {whisper['label']}")
         status.report(whisper_start, "load-whisper")
         _run(args, status, job.work_dir / "whisper.txt", job.work_dir / "whisper.log", "Whisper could not read the singing",
              timeout=max(240, 6 * duration), on_progress=_WhisperProgress(status, whisper_start, duration, len(windows)))
@@ -575,7 +578,8 @@ class SongRunner:
         status.log("Whisper found %d words. Check the lyrics and chord placement against the recording." % len(words))
         metadata["language"] = language if language != "auto" else ""
         if job.options.get("keep"):
-            data = {"language": language, "words": [asdict(word) for word in words],
+            data = {"language": language, "whisper_model": job.options["audio_whisper_model"],
+                    "words": [asdict(word) for word in words],
                     "lines": [[asdict(word) for word in line] for line in lines], "tempo": rhythm.bpm, "key": key}
             if job.options.get("audio_vocal_filter") or job.options.get("audio_lyric_review"):
                 data.update(before_review=[asdict(word) for word in transcript.words],

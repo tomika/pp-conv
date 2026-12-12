@@ -10,7 +10,7 @@ from . import VERSION
 from .app import Service
 from .detect import sniff
 from .jobs import Job
-from .models import WHISPER_GROUP, ModelError
+from .models import VOCALS_GROUP, VOCALS_PRESET, WHISPER_GROUP, ModelError
 from .options import whisper_models
 from .web import (FORMAT_TYPES, HttpError, Request, Response, attachment, integer, json_response, parse_multipart,
                   picture_format, route, static_file, wait_seconds)
@@ -283,7 +283,21 @@ def whisper_download(service: Service, _request: Request, model: str) -> Respons
 def whisper_delete(service: Service, _request: Request, model: str) -> Response:
     if model not in whisper_models(service.catalogue):
         raise HttpError(404, "unknown Whisper model %r" % model)
-    return json_response({"removed": service.store.delete_whisper(model)})
+    return json_response({"removed": service.store.delete_audio_model(WHISPER_GROUP, model)})
+
+
+@route("POST", r"/api/vocal-separation/model")
+def vocal_model_download(service: Service, _request: Request) -> Response:
+    if not service.catalogue.get("audio_vocals"):
+        raise HttpError(404, "no vocal separation model is available")
+    return json_response(service.store.start(VOCALS_GROUP, VOCALS_PRESET).public(), 202)
+
+
+@route("DELETE", r"/api/vocal-separation/model")
+def vocal_model_delete(service: Service, _request: Request) -> Response:
+    if not service.catalogue.get("audio_vocals"):
+        raise HttpError(404, "no vocal separation model is available")
+    return json_response({"removed": service.store.delete_audio_model(VOCALS_GROUP, VOCALS_PRESET)})
 
 
 @route("DELETE", r"/api/models/(?P<model>[^/]+)/(?P<quant>[^/]+)")

@@ -41,7 +41,7 @@ def separate(job, status, folder, model, duration):
     return pcm
 
 
-def activity(vocals, mix):
+def activity(vocals, mix, sensitivity="normal"):
     """Return padded (start, end) intervals estimated from vocal and mixture energy."""
     import numpy as np
     from scipy.ndimage import uniform_filter1d
@@ -56,8 +56,9 @@ def activity(vocals, mix):
         return np.sqrt(uniform_filter1d(np.mean(samples ** 2, axis=1), size=5, mode="nearest"))
 
     voice, mixture = energy(vocals), energy(mix)
-    floor = max(0.003, 0.26 * np.percentile(voice, 80))
-    active = (voice >= floor) & (voice >= 0.24 * mixture)
+    threshold = {"low": 1.25, "normal": 1.0, "high": 0.75}[sensitivity]
+    floor = threshold * max(0.003, 0.26 * np.percentile(voice, 80))
+    active = (voice >= floor) & (voice >= threshold * 0.24 * mixture)
     edges = np.flatnonzero(np.diff(active, prepend=False, append=False))
     regions = []
     for lo, hi in zip(edges[::2], edges[1::2]):

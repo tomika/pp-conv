@@ -127,7 +127,10 @@ The experimental singing pipeline has two optional switches.
 - **Separate singing** (`audio_vocal_filter`) uses the 84 MB Demucs HTDemucs INT8 model on the CPU.
   Whisper transcribes the detected vocal regions with their original timestamps. Chordino and the
   beat estimator use the original recording. The Whisper reading of the full mix remains available
-  for comparison. To use the separator offline, put both `htdemucs_int8.onnx` and
+  for comparison. The **Vocal separation (Demucs)** section on the Models page manages its model
+  and saves the defaults for new jobs. **Vocal detection sensitivity** (`audio_vocal_sensitivity`)
+  controls which regions are sent to Whisper. Use `high` to include quieter singing or `low` to
+  require a more prominent vocal track. The default is `normal`. To use the separator offline, put both `htdemucs_int8.onnx` and
   `htdemucs_int8.json` in `/import` or run the separator once with model downloads enabled.
 - **Review lyrics with Qwen** (`audio_lyric_review`) uses Qwen3.5 9B Q8_0 and the service's local
   llama-server. For low-confidence words, it can select an alternative Whisper transcribed at the
@@ -271,6 +274,7 @@ layers. The context size also limits the combined image, prompt and answer token
 | `POST /api/jobs/{id}/cancel`, `DELETE /api/jobs/{id}` | cancel; cancel and remove. `DELETE /api/jobs?state=finished` clears finished jobs |
 | `GET /api/jobs`, `GET /api/status?since=<revision>&wait=25` | the job list; everything the page shows, long-polled |
 | `GET /api/models`, `POST /api/models/download` `{"model","quant"}`, `POST /api/models/downloads/{id}/cancel`, `DELETE /api/models/{model}/{quant}`, `DELETE /api/models?path=…` | model management; the listing also gives the `machine` (GPUs, VRAM, RAM, CPU threads), per quantization the estimated memory `need` and `fit` (`gpu`, `mixed`, `cpu`, `no`) and the `recommended` model and quantization |
+| `POST /api/vocal-separation/model`, `DELETE /api/vocal-separation/model` | download or remove the pinned Demucs model and its companion file; the model state appears under `vocalSeparator` in `GET /api/models` |
 | `POST /api/models/lookup` `{"repo":"org/name"}`, `POST /api/models/add` `{"repo","label","description","args","mmproj"}`, `DELETE /api/models/{model}` | what a Hugging Face repository offers; add it (pinned at its current commit; a built-in model's repository adds its other quantizations); remove an added model with its files |
 | `GET /api/llm`, `POST /api/llm/load` `{"options":{…}}`, `POST /api/llm/unload`, `GET /api/llm/log` | the loaded model |
 | `GET /api/devices`, `POST /api/devices/refresh` | GPUs and engines |

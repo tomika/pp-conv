@@ -346,6 +346,7 @@ class OptionForm {
 
 const jobForm = new OptionForm($("#job-options"), "job");
 const defaultsForm = new OptionForm($("#default-options"), "defaults");
+const vocalDefaultsForm = new OptionForm($("#vocal-default-options"), "vocal-default");
 
 function optionsFor(operation) {
   return (state.caps ? state.caps.options : []).filter((o) => o.operations.includes(operation));
@@ -863,22 +864,28 @@ function renderMachine(data) {
   box.innerHTML = '<div class="machine-line">' + parts.join(" · ") + '</div><div class="advice">' + advice + "</div>";
 }
 
+function audioModelTable(models, kind, defaultModel) {
+  if (!models.length) return "";
+  return '<table class="quants"><thead><tr><th>Model</th><th class="num">Size</th><th>State</th><th></th></tr></thead><tbody>' +
+    models.map((model) => {
+      const status = quantState(model);
+      const isDefault = defaultModel === model.id;
+      return '<tr class="' + (model.installed ? "installed" : "") + '">' +
+        '<td class="q">' + esc(model.label) + (isDefault ? ' <span class="chip">default</span>' : "") + "</td>" +
+        '<td class="num">' + esc(fmtBytes(model.size)) + '</td><td class="st ' + esc(status.cls || "") + '">' +
+        esc(status.text) + (status.progress == null ? "" : '<div class="progress"><div style="width:' + status.progress + '%"></div></div>') + "</td>" +
+        '<td class="acts">' + quantButtons(model, model, isDefault || kind === "vocals", kind) + "</td></tr>";
+    }).join("") + "</tbody></table>";
+}
+
 function renderModels() {
   const data = state.models;
   if (!data) return;
   const whisper = data.whisper || [];
   $("#whisper-card").hidden = !whisper.length;
-  $("#whisper-models").innerHTML = !whisper.length ? "" :
-    '<table class="quants"><thead><tr><th>Model</th><th class="num">Size</th><th>State</th><th></th></tr></thead><tbody>' +
-    whisper.map((model) => {
-      const status = quantState(model);
-      const isDefault = data.defaultWhisper === model.id;
-      return '<tr class="' + (model.installed ? "installed" : "") + '">' +
-        '<td class="q">' + esc(model.label) + (isDefault ? ' <span class="chip">default</span>' : "") + "</td>" +
-        '<td class="num">' + esc(fmtBytes(model.size)) + '</td><td class="st ' + esc(status.cls || "") + '">' +
-        esc(status.text) + (status.progress == null ? "" : '<div class="progress"><div style="width:' + status.progress + '%"></div></div>') + "</td>" +
-        '<td class="acts">' + quantButtons(model, model, isDefault, "whisper") + "</td></tr>";
-    }).join("") + "</tbody></table>";
+  $("#whisper-models").innerHTML = audioModelTable(whisper, "whisper", data.defaultWhisper);
+  $("#vocal-card").hidden = !data.vocalSeparator;
+  $("#vocal-model").innerHTML = audioModelTable(data.vocalSeparator ? [data.vocalSeparator] : [], "vocals");
   if (data.disk) {
     const used = (data.disk.used / data.disk.total) * 100;
     $("#models-disk").innerHTML = '<span class="disk">' + esc(fmtBytes(data.disk.free)) + " free of " + esc(fmtBytes(data.disk.total)) + '<span class="bar"><div style="width:' + used.toFixed(1) + '%"></div></span></span> · ' + esc(data.dir);
@@ -949,12 +956,15 @@ async function modelAction(event) {
   if (!button) return;
   const { act, model, quant, task, repo, kind } = button.dataset;
   const whisper = kind === "whisper";
-  const whisperPath = whisper ? "/api/whisper/models/" + encodeURIComponent(model) : "";
-  const label = whisper ? "Whisper " + (state.models.whisper.find((entry) => entry.id === model)?.label || model) : model + " " + quant;
+  const vocals = kind === "vocals";
+  const audioPath = vocals ? "/api/vocal-separation/model" : whisper ? "/api/whisper/models/" + encodeURIComponent(model) : "";
+  let label = model + " " + quant;
+  if (whisper) label = "Whisper " + (state.models.whisper.find((entry) => entry.id === model)?.label || model);
+  if (vocals) label = state.models.vocalSeparator.label;
   button.disabled = true;
   try {
     if (act === "download") {
-      if (whisper) await api(whisperPath, { method: "POST" });
+      if (audioPath) await api(audioPath, { method: "POST" });
       else await api("/api/models/download", { method: "POST", json: { model, quant } });
     }
     if (act === "cancel-download") await api("/api/models/downloads/" + task + "/cancel", { method: "POST" });
@@ -967,7 +977,7 @@ async function modelAction(event) {
     }
     if (act === "delete") {
       if (!window.confirm("Delete " + label + " from the model folder?")) return;
-      const path = whisper ? whisperPath : "/api/models/" + encodeURIComponent(model) + "/" + encodeURIComponent(quant);
+      const path = audioPath || "/api/models/" + encodeURIComponent(model) + "/" + encodeURIComponent(quant);
       await api(path, { method: "DELETE" });
       toast(label + " deleted", "ok", 2500);
     }
@@ -991,6 +1001,7 @@ async function modelAction(event) {
 
 $("#models").addEventListener("click", guard(modelAction));
 $("#whisper-models").addEventListener("click", guard(modelAction));
+$("#vocal-model").addEventListener("click", guard(modelAction));
 $("#machine").addEventListener("click", guard(modelAction));
 $("#models").addEventListener(
   "toggle",
@@ -1128,8 +1139,25 @@ $("#devices-refresh").addEventListener(
 async function loadSettings() {
   state.settings = await api("/api/settings");
   renderDefaultsForm();
+  renderVocalDefaults();
   renderServiceForm();
 }
+
+function renderVocalDefaults() {
+  if (!state.caps || !state.settings) return;
+  const ids = ["audio_vocal_filter", "audio_vocal_sensitivity"];
+  vocalDefaultsForm.render(optionsFor(SONG_OPERATION).filter((option) => ids.includes(option.id)), state.settings.builtin);
+  vocalDefaultsForm.write(state.settings.defaults);
+}
+
+$("#vocal-default-form").addEventListener("submit", guard(async (event) => {
+  event.preventDefault();
+  state.settings = await api("/api/settings", { method: "PUT", json: { defaults: vocalDefaultsForm.read(true) } });
+  renderDefaultsForm();
+  renderVocalDefaults();
+  await loadCapabilities();
+  toast("Vocal separation defaults saved", "ok", 2500);
+}));
 
 function renderServiceForm() {
   const box = $("#service-settings");
@@ -1152,6 +1180,7 @@ $("#defaults-save").addEventListener(
   guard(async () => {
     state.settings = await api("/api/settings", { method: "PUT", json: { defaults: defaultsForm.read(true), replaceDefaults: true } });
     renderDefaultsForm();
+    renderVocalDefaults();
     $("#defaults-state").textContent = "saved " + new Date().toLocaleTimeString();
     await loadCapabilities();
   }),
@@ -1163,6 +1192,7 @@ $("#defaults-clear").addEventListener(
     if (!window.confirm("Remove every saved default switch?")) return;
     state.settings = await api("/api/settings", { method: "PUT", json: { defaults: {}, replaceDefaults: true } });
     renderDefaultsForm({});
+    renderVocalDefaults();
     await loadCapabilities();
   }),
 );

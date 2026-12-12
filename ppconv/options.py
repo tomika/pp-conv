@@ -138,6 +138,8 @@ AUDIO_OPTIONS = [
            "Audio", ("audio-song",), request_only=True, advanced=True),
     Option("audio_vocal_filter", "flag", "Separate singing", "Demucs isolates vocals and guides transcription",
            "Audio", ("audio-song",), default=False),
+    Option("audio_vocal_sensitivity", "choice", "Vocal detection sensitivity", "Higher includes quieter singing",
+           "Audio", ("audio-song",), default="normal", values=("low", "normal", "high")),
     Option("audio_lyric_review", "flag", "Review lyrics with Qwen", "Compare uncertain readings using Qwen3.5 9B Q8",
            "Audio", ("audio-song",), default=False),
 ]

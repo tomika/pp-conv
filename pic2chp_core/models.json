@@ -39,6 +39,7 @@
     }
   },
   "audio_vocals": {
+    "label": "Demucs HTDemucs INT8",
     "hf": "HRSadeghi/demucs-onnx",
     "revision": "9128f6ee0f1b8e333b5b8d12613aefb3bebc249a",
     "files": [

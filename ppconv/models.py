@@ -32,6 +32,8 @@ ModelError = chp_store.ModelError
 CHUNK = 1 << 20
 TASK_MEMORY = 15 * 60  # finished tasks stay visible this long
 WHISPER_GROUP = "audio/whisper"
+VOCALS_GROUP = "audio/vocals"
+VOCALS_PRESET = "htdemucs-int8"
 
 
 class InUse(ModelError):
@@ -114,7 +116,7 @@ class ModelStore:
         self._lock = threading.Lock()
         self._tasks: Dict[str, Task] = {}
         self._file_locks: Dict[str, threading.Lock] = {}
-        self._whisper_in_use: Counter[str] = Counter()
+        self._audio_in_use: Counter[tuple[str, str]] = Counter()
 
     # ---------------------------------------------------------------------------- lookup
 
@@ -125,6 +127,12 @@ class ModelStore:
         return preset
 
     def files(self, model: str, quant: str) -> List[ModelFile]:
+        if model == VOCALS_GROUP:
+            preset = self.catalogue.get("audio_vocals")
+            if not preset or quant != VOCALS_PRESET:
+                raise ModelError("unknown vocal separation model %r" % quant)
+            return [ModelFile(preset["hf"], preset["revision"], file["name"], file["size"], file["sha256"])
+                    for file in preset["files"]]
         if model == WHISPER_GROUP:
             preset = whisper_models(self.catalogue).get(quant)
             if not preset:
@@ -134,17 +142,18 @@ class ModelStore:
         return chp_store.preset_files(self.preset(model), quant)
 
     @contextmanager
-    def use_whisper(self, model: str):
-        """Reserve weights until the audio job has finished transcribing."""
+    def use_audio_model(self, model: str, quant: str):
+        """Reserve weights while an audio conversion uses them."""
+        key = (model, quant)
         with self._lock:
-            self._whisper_in_use[model] += 1
+            self._audio_in_use[key] += 1
         try:
             yield
         finally:
             with self._lock:
-                self._whisper_in_use[model] -= 1
-                if not self._whisper_in_use[model]:
-                    del self._whisper_in_use[model]
+                self._audio_in_use[key] -= 1
+                if not self._audio_in_use[key]:
+                    del self._audio_in_use[key]
 
     def path(self, file: ModelFile) -> Path:
         return self.models_dir / file.relpath
@@ -196,6 +205,9 @@ class ModelStore:
         for name in whisper_models(self.catalogue):
             file, = self.files(WHISPER_GROUP, name)
             known[file.relpath] = file
+        if self.catalogue.get("audio_vocals"):
+            for file in self.files(VOCALS_GROUP, VOCALS_PRESET):
+                known[file.relpath] = file
         return known
 
     # ---------------------------------------------------------------------------- listing
@@ -251,8 +263,11 @@ class ModelStore:
             disk = None
         whisper = [dict(self._variant(WHISPER_GROUP, name, tasks), id=name, label=preset["label"])
                    for name, preset in whisper_models(self.catalogue).items()]
+        vocals = self.catalogue.get("audio_vocals")
+        separator = (dict(self._variant(VOCALS_GROUP, VOCALS_PRESET, tasks), id=VOCALS_PRESET,
+                          label=vocals.get("label", "Demucs HTDemucs INT8")) if vocals else None)
         return {"dir": str(self.models_dir), "disk": disk, "defaults": self.catalogue.get("default"),
-                "models": presets, "whisper": whisper, "other": self.other_files(),
+                "models": presets, "whisper": whisper, "vocalSeparator": separator, "other": self.other_files(),
                 "importDirs": [str(d) for d in self.import_dirs], "tasks": [t.public() for t in tasks],
                 "revision": self.revision}
 
@@ -391,7 +406,7 @@ class ModelStore:
         missing = [f for f in files if not self.in_cache(f)]
         if missing:
             if offline and not all(self.local_source(f) for f in missing):
-                if model == WHISPER_GROUP:
+                if model in (WHISPER_GROUP, VOCALS_GROUP):
                     raise ModelError(f"{missing[0].name} is missing and model downloads are disabled")
                 raise ModelError("%s:%s is not installed and downloads are off (offline). "
                                  "Download it on the Models page first." % (model, quant))
@@ -431,15 +446,15 @@ class ModelStore:
             raise InUse(problem)
         return self._delete_files(paths)
 
-    def delete_whisper(self, model: str) -> List[str]:
-        file, = self.files(WHISPER_GROUP, model)
+    def delete_audio_model(self, model: str, quant: str) -> List[str]:
+        files = self.files(model, quant)
         with self._lock:
-            task = self._task_for(WHISPER_GROUP, model)
-            if self._whisper_in_use[model]:
-                raise InUse("a conversion is using this Whisper model")
+            task = self._task_for(model, quant)
+            if self._audio_in_use[model, quant]:
+                raise InUse("a conversion is using this audio model")
             if task and task.active:
-                raise InUse("this Whisper model is being downloaded; cancel the download first")
-            return self._delete_files([self.path(file)])
+                raise InUse("this audio model is being downloaded; cancel the download first")
+            return self._delete_files([self.path(file) for file in files])
 
     def _delete_files(self, paths: List[Path]) -> List[str]:
         removed = []

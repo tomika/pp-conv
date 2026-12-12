@@ -15,7 +15,7 @@ from typing import List, Sequence, Tuple
 from . import audio_vocals
 from .audio import MEDIA_INPUT, Change, _LITERAL, _audio_time, _lyrics_rows, _run, _transfer_detail, make_chart
 from .jobs import Job, JobStatus
-from .models import WHISPER_GROUP, ModelError, ModelFile, ModelStore, copy_verified
+from .models import VOCALS_GROUP, VOCALS_PRESET, WHISPER_GROUP, ModelError, ModelStore
 from .options import whisper_models
 from .util import write_json
 
@@ -442,42 +442,25 @@ class SongRunner:
         self.models = models
         self.review = review
 
-    def _model_file(self, preset, item, job: Job, status: JobStatus, low: int, high: int) -> Path:
-        file = ModelFile(preset["hf"], preset["revision"], item["name"], item["size"], item["sha256"])
-        path = self.models.path(file)
-        if self.models.in_cache(file):
-            return path
-        source = self.models.local_source(file)
-        if not source and job.options.get("offline"):
-            raise ModelError(f"{file.name} is missing and model downloads are disabled")
-        status.log("%s %s" % ("Copying" if source else "Downloading", file.name))
-        stage = "import-audio-model" if source else "download-audio-model"
+    def _audio_model(self, group, name, job: Job, status: JobStatus, low: int, high: int) -> List[Path]:
+        files = self.models.files(group, name)
+        missing = [file for file in files if not self.models.in_cache(file)]
+        local = missing and all(self.models.local_source(file) for file in missing)
+        stage = "import-audio-model" if local else "download-audio-model"
 
-        def progress(done, total):
+        def transfer(done, total):
             status.report(low + (high - low) * done // max(total, 1), stage,
-                          detail=f"{file.name} · {_transfer_detail(done, total)}")
+                          detail=f"{files[0].name} · {_transfer_detail(done, total)}")
 
-        progress(0, file.size)
-        if source:
-            copy_verified(source, file, path, progress)
-        else:
-            self.models.downloader(file, path, progress)
-        return path
+        return self.models.ensure(group, name, offline=bool(job.options.get("offline")),
+                                  status=status, transfer=transfer)
 
     def _recognize_words(self, job: Job, status: JobStatus, folder: Path, duration: float) -> Transcript:
         import numpy as np
 
         name = job.options["audio_whisper_model"]
         whisper = whisper_models(self.models.catalogue)[name]
-        file, = self.models.files(WHISPER_GROUP, name)
-        stage = "import-audio-model" if self.models.local_source(file) else "download-audio-model"
-
-        def transfer(done, total):
-            status.report(11 + 6 * done // max(total, 1), stage,
-                          detail=f"{file.name} · {_transfer_detail(done, total)}")
-
-        model, = self.models.ensure(WHISPER_GROUP, name, offline=bool(job.options.get("offline")),
-                                    status=status, transfer=transfer)
+        model, = self._audio_model(WHISPER_GROUP, name, job, status, 11, 17)
         status.report(18, "prepare-vocals")
         whole = folder / "song.wav"
         _run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(folder / "audio.wav"), "-ar", str(RATE), str(whole)],
@@ -487,15 +470,16 @@ class SongRunner:
         use_separator = job.options.get("audio_vocal_filter")
         if use_separator:
             try:
-                preset = self.models.catalogue["audio_vocals"]
-                graph, _ = [self._model_file(preset, item, job, status, 19, 23) for item in preset["files"]]
-                status.report(23, "prepare-vocals")
-                pcm = audio_vocals.separate(job, status, folder, graph, duration)
+                with self.models.use_audio_model(VOCALS_GROUP, VOCALS_PRESET):
+                    graph, _ = self._audio_model(VOCALS_GROUP, VOCALS_PRESET, job, status, 19, 23)
+                    status.report(23, "prepare-vocals")
+                    pcm = audio_vocals.separate(job, status, folder, graph, duration)
                 with wave.open(str(whole), "rb") as wav:
                     mix = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
-                vocals = audio_vocals.activity(pcm, mix)
-                status.log("Demucs found %d vocal regions (%.1f s)" %
-                           (len(vocals), sum(end - start for start, end in vocals)))
+                sensitivity = job.options["audio_vocal_sensitivity"]
+                vocals = audio_vocals.activity(pcm, mix, sensitivity)
+                status.log("Demucs found %d vocal regions (%.1f s) at %s sensitivity" %
+                           (len(vocals), sum(end - start for start, end in vocals), sensitivity))
             except (ModelError, OSError, RuntimeError) as exc:
                 status.log(f"Vocal separation skipped: {exc}")
         if not vocals:
@@ -573,7 +557,7 @@ class SongRunner:
             chart, _ = make_chart(title, labeled, duration, supplied)
             status.log("Placed chords using the supplied lyric timestamps")
             return "\n".join(_headers(metadata)) + "\n" + chart.partition("\n")[2]
-        with self.models.use_whisper(job.options["audio_whisper_model"]):
+        with self.models.use_audio_model(WHISPER_GROUP, job.options["audio_whisper_model"]):
             transcript = self._recognize_words(job, status, folder, duration)
         words, language = transcript.words, transcript.language
         reference = _apply_reference(words, "\n".join(plain)) if supplied else []
@@ -594,5 +578,7 @@ class SongRunner:
                 data.update(before_review=[asdict(word) for word in transcript.words],
                             alternate=[asdict(word) for word in transcript.alternate],
                             vocal_regions=transcript.vocals, review=review)
+            if job.options.get("audio_vocal_filter"):
+                data["vocal_sensitivity"] = job.options["audio_vocal_sensitivity"]
             write_json(work / "singing.json", data)
         return song_chart(metadata, changes, rhythm, lines, duration, system)

@@ -140,6 +140,7 @@ class Service:
         listing["recommended"] = hardware.recommend(self.catalogue, machine)
         defaults = self.effective({}, "chords")
         listing["defaultChoice"] = {key: defaults.get(key) for key in ("model", "quant")}
+        listing["defaultWhisper"] = self.effective({}, "audio-song")["audio_whisper_model"]
         return listing
 
     def lookup_model(self, repo: str) -> Dict:

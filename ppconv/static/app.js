@@ -811,13 +811,13 @@ function effectiveDefault(data) {
   return { model, quant };
 }
 
-function quantButtons(model, quant, isDefault) {
+function quantButtons(model, quant, isDefault, kind = "vision") {
   const status = quantState(quant);
   const buttons = [];
-  const data = 'data-model="' + esc(model.id) + '" data-quant="' + esc(quant.quant) + '"';
+  const data = 'data-model="' + esc(model.id) + '" data-quant="' + esc(quant.quant) + '" data-kind="' + kind + '"';
   if (quant.task && ACTIVE.has(quant.task.state)) buttons.push('<button type="button" class="small" data-act="cancel-download" data-task="' + esc(quant.task.id) + '">Cancel</button>');
   else if (status.action) buttons.push('<button type="button" class="small primary" data-act="download" ' + data + ' title="' + esc(status.title) + '">' + esc(status.action) + "</button>");
-  if (!isDefault) buttons.push('<button type="button" class="small" data-act="default" ' + data + ' title="Use this model and quantization when a job sets none">Default</button>');
+  if (!isDefault) buttons.push('<button type="button" class="small" data-act="default" ' + data + ' title="Use this model when a job sets none">' + (kind === "whisper" ? "Set as default" : "Default") + "</button>");
   const active = quant.task && ACTIVE.has(quant.task.state);
   if (!active && (quant.installed || quant.partial)) buttons.push('<button type="button" class="small danger" data-act="delete" ' + data + ">Delete</button>");
   return buttons.join("");
@@ -873,6 +873,19 @@ function renderMachine(data) {
 function renderModels() {
   const data = state.models;
   if (!data) return;
+  const whisper = data.whisper || [];
+  $("#whisper-card").hidden = !whisper.length;
+  $("#whisper-models").innerHTML = !whisper.length ? "" :
+    '<table class="quants"><thead><tr><th>Model</th><th class="num">Size</th><th>State</th><th></th></tr></thead><tbody>' +
+    whisper.map((model) => {
+      const status = quantState(model);
+      const isDefault = data.defaultWhisper === model.id;
+      return '<tr class="' + (model.installed ? "installed" : "") + '">' +
+        '<td class="q">' + esc(model.label) + (isDefault ? ' <span class="chip">default</span>' : "") + "</td>" +
+        '<td class="num">' + esc(fmtBytes(model.size)) + '</td><td class="st ' + esc(status.cls || "") + '">' +
+        esc(status.text) + (status.progress == null ? "" : '<div class="progress"><div style="width:' + status.progress + '%"></div></div>') + "</td>" +
+        '<td class="acts">' + quantButtons(model, model, isDefault, "whisper") + "</td></tr>";
+    }).join("") + "</tbody></table>";
   if (data.disk) {
     const used = (data.disk.used / data.disk.total) * 100;
     $("#models-disk").innerHTML = '<span class="disk">' + esc(fmtBytes(data.disk.free)) + " free of " + esc(fmtBytes(data.disk.total)) + '<span class="bar"><div style="width:' + used.toFixed(1) + '%"></div></span></span> · ' + esc(data.dir);
@@ -941,21 +954,29 @@ function renderModels() {
 async function modelAction(event) {
   const button = event.target.closest("button[data-act]");
   if (!button) return;
-  const { act, model, quant, task, repo } = button.dataset;
+  const { act, model, quant, task, repo, kind } = button.dataset;
+  const whisper = kind === "whisper";
+  const whisperPath = whisper ? "/api/whisper/models/" + encodeURIComponent(model) : "";
+  const label = whisper ? "Whisper " + (state.models.whisper.find((entry) => entry.id === model)?.label || model) : model + " " + quant;
   button.disabled = true;
   try {
-    if (act === "download") await api("/api/models/download", { method: "POST", json: { model, quant } });
+    if (act === "download") {
+      if (whisper) await api(whisperPath, { method: "POST" });
+      else await api("/api/models/download", { method: "POST", json: { model, quant } });
+    }
     if (act === "cancel-download") await api("/api/models/downloads/" + task + "/cancel", { method: "POST" });
     if (act === "default") {
-      state.settings = await api("/api/settings", { method: "PUT", json: { defaults: { model, quant } } });
-      toast(model + " " + quant + " is the default now", "ok", 2500);
+      const defaults = whisper ? { audio_whisper_model: model } : { model, quant };
+      state.settings = await api("/api/settings", { method: "PUT", json: { defaults } });
+      toast(label + " is the default now", "ok", 2500);
       renderDefaultsForm();
       await loadCapabilities();
     }
     if (act === "delete") {
-      if (!window.confirm("Delete " + model + " " + quant + " from the model folder?")) return;
-      await api("/api/models/" + encodeURIComponent(model) + "/" + encodeURIComponent(quant), { method: "DELETE" });
-      toast(model + " " + quant + " deleted", "ok", 2500);
+      if (!window.confirm("Delete " + label + " from the model folder?")) return;
+      const path = whisper ? whisperPath : "/api/models/" + encodeURIComponent(model) + "/" + encodeURIComponent(quant);
+      await api(path, { method: "DELETE" });
+      toast(label + " deleted", "ok", 2500);
     }
     if (act === "more") {
       const result = await api("/api/models/add", { method: "POST", json: { repo } });
@@ -976,6 +997,7 @@ async function modelAction(event) {
 }
 
 $("#models").addEventListener("click", guard(modelAction));
+$("#whisper-models").addEventListener("click", guard(modelAction));
 $("#machine").addEventListener("click", guard(modelAction));
 $("#models").addEventListener(
   "toggle",

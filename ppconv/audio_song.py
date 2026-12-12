@@ -15,7 +15,7 @@ from typing import List, Sequence, Tuple
 from . import audio_vocals
 from .audio import MEDIA_INPUT, Change, _LITERAL, _audio_time, _lyrics_rows, _run, _transfer_detail, make_chart
 from .jobs import Job, JobStatus
-from .models import ModelError, ModelFile, ModelStore, copy_verified
+from .models import WHISPER_GROUP, ModelError, ModelFile, ModelStore, copy_verified
 from .options import whisper_models
 from .util import write_json
 
@@ -467,9 +467,17 @@ class SongRunner:
     def _recognize_words(self, job: Job, status: JobStatus, folder: Path, duration: float) -> Transcript:
         import numpy as np
 
-        preset = self.models.catalogue["audio"]
-        whisper = whisper_models(self.models.catalogue)[job.options["audio_whisper_model"]]
-        model = self._model_file(preset, whisper, job, status, 11, 17)
+        name = job.options["audio_whisper_model"]
+        whisper = whisper_models(self.models.catalogue)[name]
+        file, = self.models.files(WHISPER_GROUP, name)
+        stage = "import-audio-model" if self.models.local_source(file) else "download-audio-model"
+
+        def transfer(done, total):
+            status.report(11 + 6 * done // max(total, 1), stage,
+                          detail=f"{file.name} · {_transfer_detail(done, total)}")
+
+        model, = self.models.ensure(WHISPER_GROUP, name, offline=bool(job.options.get("offline")),
+                                    status=status, transfer=transfer)
         status.report(18, "prepare-vocals")
         whole = folder / "song.wav"
         _run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(folder / "audio.wav"), "-ar", str(RATE), str(whole)],
@@ -565,7 +573,8 @@ class SongRunner:
             chart, _ = make_chart(title, labeled, duration, supplied)
             status.log("Placed chords using the supplied lyric timestamps")
             return "\n".join(_headers(metadata)) + "\n" + chart.partition("\n")[2]
-        transcript = self._recognize_words(job, status, folder, duration)
+        with self.models.use_whisper(job.options["audio_whisper_model"]):
+            transcript = self._recognize_words(job, status, folder, duration)
         words, language = transcript.words, transcript.language
         reference = _apply_reference(words, "\n".join(plain)) if supplied else []
         if supplied and not reference:

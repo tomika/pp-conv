@@ -103,7 +103,9 @@ The Jobs page shows the current audio stage and the work reported by each tool, 
 Demucs chunks and the current Whisper clip. The overall percentage is an estimate. Running jobs
 with a stage counter also expose its current text as `stageDetail` in the REST API.
 
-Use **Whisper model** (`audio_whisper_model`) to choose a model for a job or save a service default.
+On the **Models** page, **Speech-to-text models (Whisper)** shows installed weights and lets you
+download a preset or set the default for audio transcription. Use **Whisper model**
+(`audio_whisper_model`) in a job to override that default.
 All four presets support Hungarian. The selected model is downloaded into `/data/models` on first
 use. To import a verified local copy, put the matching file in `/import` and enable **Offline** to
 limit the job to local model files.

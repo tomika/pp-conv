@@ -16,11 +16,14 @@ import os
 import shutil
 import threading
 import time
+from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from pic2chp_core import models as chp_store
 
+from .options import whisper_models
 from .util import Cancelled, Changes, Throttle
 
 log = logging.getLogger("pp-conv")
@@ -28,6 +31,7 @@ ModelFile = chp_store.ModelFile
 ModelError = chp_store.ModelError
 CHUNK = 1 << 20
 TASK_MEMORY = 15 * 60  # finished tasks stay visible this long
+WHISPER_GROUP = "audio/whisper"
 
 
 class InUse(ModelError):
@@ -110,6 +114,7 @@ class ModelStore:
         self._lock = threading.Lock()
         self._tasks: Dict[str, Task] = {}
         self._file_locks: Dict[str, threading.Lock] = {}
+        self._whisper_in_use: Counter[str] = Counter()
 
     # ---------------------------------------------------------------------------- lookup
 
@@ -120,7 +125,26 @@ class ModelStore:
         return preset
 
     def files(self, model: str, quant: str) -> List[ModelFile]:
+        if model == WHISPER_GROUP:
+            preset = whisper_models(self.catalogue).get(quant)
+            if not preset:
+                raise ModelError("unknown Whisper model %r" % quant)
+            audio = self.catalogue["audio"]
+            return [ModelFile(audio["hf"], audio["revision"], preset["name"], preset["size"], preset["sha256"])]
         return chp_store.preset_files(self.preset(model), quant)
+
+    @contextmanager
+    def use_whisper(self, model: str):
+        """Reserve weights until the audio job has finished transcribing."""
+        with self._lock:
+            self._whisper_in_use[model] += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._whisper_in_use[model] -= 1
+                if not self._whisper_in_use[model]:
+                    del self._whisper_in_use[model]
 
     def path(self, file: ModelFile) -> Path:
         return self.models_dir / file.relpath
@@ -169,6 +193,9 @@ class ModelStore:
                         known[file.relpath] = file
                 except ModelError:
                     continue
+        for name in whisper_models(self.catalogue):
+            file, = self.files(WHISPER_GROUP, name)
+            known[file.relpath] = file
         return known
 
     # ---------------------------------------------------------------------------- listing
@@ -185,34 +212,33 @@ class ModelStore:
         active = [t for t in found if t.active]
         return (active or sorted(found, key=lambda t: t.created))[-1] if found else None
 
+    def _variant(self, model: str, quant: str, tasks: Sequence[Task]) -> Dict:
+        files = self.files(model, quant)
+        entries = []
+        for file in files:
+            installed = self.in_cache(file)
+            source = None if installed else self.local_source(file)
+            entries.append({"name": file.name, "size": file.size, "installed": installed,
+                            "partial": self._partial(file), "local": source is not None,
+                            "source": str(source) if source else None})
+        missing = [entry for entry in entries if not entry["installed"]]
+        task = next((task for task in tasks if task.model == model and task.quant == quant), None)
+        return {"quant": quant, "size": sum(file.size for file in files), "installed": not missing,
+                "partial": sum(entry["partial"] for entry in entries),
+                "local": all(entry["local"] for entry in missing),
+                "copyBytes": sum(entry["size"] for entry in missing if entry["local"]),
+                "downloadBytes": sum(entry["size"] - entry["partial"] for entry in missing if not entry["local"]),
+                "files": entries, "task": task.public() if task else None}
+
     def listing(self) -> Dict:
         with self._lock:
             self._forget_old_tasks()
-            tasks = list(self._tasks.values())
+            tasks = sorted(self._tasks.values(), key=lambda task: task.created, reverse=True)
         presets = []
         for name, preset in self.catalogue["models"].items():
             quants = []
             for quant in chp_store.quantizations(preset):
-                files = self.files(name, quant)
-                entries = []
-                for f in files:
-                    installed = self.in_cache(f)
-                    source = None if installed else self.local_source(f)
-                    entries.append({"name": f.name, "size": f.size, "installed": installed,
-                                    "partial": self._partial(f), "local": source is not None,
-                                    "source": str(source) if source else None})
-                missing = [e for e in entries if not e["installed"]]
-                task = next((t for t in sorted(tasks, key=lambda t: t.created, reverse=True)
-                             if t.model == name and t.quant == quant), None)
-                quants.append({"quant": quant, "size": sum(f.size for f in files),
-                               "installed": not missing,
-                               "partial": sum(e["partial"] for e in entries),
-                               "local": all(e["local"] for e in missing),
-                               # what installing it would take: copied from an import folder / downloaded
-                               "copyBytes": sum(e["size"] for e in missing if e["local"]),
-                               "downloadBytes": sum(e["size"] - e["partial"] for e in missing if not e["local"]),
-                               "added": quant in (preset.get("added") or ()),
-                               "files": entries, "task": task.public() if task else None})
+                quants.append(dict(self._variant(name, quant, tasks), added=quant in (preset.get("added") or ())))
             presets.append({"id": name, "label": preset.get("label") or name,
                             "description": preset.get("description") or "", "kind": preset.get("kind", "vlm"),
                             "license": preset.get("license") or "", "hf": preset.get("hf"),
@@ -223,9 +249,11 @@ class ModelStore:
             disk = {"total": usage.total, "used": usage.used, "free": usage.free}
         except OSError:
             disk = None
+        whisper = [dict(self._variant(WHISPER_GROUP, name, tasks), id=name, label=preset["label"])
+                   for name, preset in whisper_models(self.catalogue).items()]
         return {"dir": str(self.models_dir), "disk": disk, "defaults": self.catalogue.get("default"),
-                "models": presets, "other": self.other_files(), "importDirs": [str(d) for d in self.import_dirs],
-                "tasks": [t.public() for t in sorted(tasks, key=lambda t: t.created, reverse=True)],
+                "models": presets, "whisper": whisper, "other": self.other_files(),
+                "importDirs": [str(d) for d in self.import_dirs], "tasks": [t.public() for t in tasks],
                 "revision": self.revision}
 
     def other_files(self) -> List[Dict]:
@@ -363,6 +391,8 @@ class ModelStore:
         missing = [f for f in files if not self.in_cache(f)]
         if missing:
             if offline and not all(self.local_source(f) for f in missing):
+                if model == WHISPER_GROUP:
+                    raise ModelError(f"{missing[0].name} is missing and model downloads are disabled")
                 raise ModelError("%s:%s is not installed and downloads are off (offline). "
                                  "Download it on the Models page first." % (model, quant))
             task = self.start(model, quant)
@@ -399,6 +429,19 @@ class ModelStore:
         problem = self.free_files(paths)
         if problem:
             raise InUse(problem)
+        return self._delete_files(paths)
+
+    def delete_whisper(self, model: str) -> List[str]:
+        file, = self.files(WHISPER_GROUP, model)
+        with self._lock:
+            task = self._task_for(WHISPER_GROUP, model)
+            if self._whisper_in_use[model]:
+                raise InUse("a conversion is using this Whisper model")
+            if task and task.active:
+                raise InUse("this Whisper model is being downloaded; cancel the download first")
+            return self._delete_files([self.path(file)])
+
+    def _delete_files(self, paths: List[Path]) -> List[str]:
         removed = []
         for path in paths:
             for candidate in (path, path.with_name(path.name + ".part")):

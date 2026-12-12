@@ -10,7 +10,8 @@ from . import VERSION
 from .app import Service
 from .detect import sniff
 from .jobs import Job
-from .models import ModelError
+from .models import WHISPER_GROUP, ModelError
+from .options import whisper_models
 from .web import (FORMAT_TYPES, HttpError, Request, Response, attachment, integer, json_response, parse_multipart,
                   picture_format, route, static_file, wait_seconds)
 
@@ -269,6 +270,20 @@ def model_download_cancel(service: Service, _request: Request, task_id: str) -> 
         raise HttpError(404, "no such download")
     service.store.cancel(task_id)
     return json_response(task.public())
+
+
+@route("POST", r"/api/whisper/models/(?P<model>[^/]+)")
+def whisper_download(service: Service, _request: Request, model: str) -> Response:
+    if model not in whisper_models(service.catalogue):
+        raise HttpError(404, "unknown Whisper model %r" % model)
+    return json_response(service.store.start(WHISPER_GROUP, model).public(), 202)
+
+
+@route("DELETE", r"/api/whisper/models/(?P<model>[^/]+)")
+def whisper_delete(service: Service, _request: Request, model: str) -> Response:
+    if model not in whisper_models(service.catalogue):
+        raise HttpError(404, "unknown Whisper model %r" % model)
+    return json_response({"removed": service.store.delete_whisper(model)})
 
 
 @route("DELETE", r"/api/models/(?P<model>[^/]+)/(?P<quant>[^/]+)")

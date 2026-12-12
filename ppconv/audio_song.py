@@ -45,7 +45,7 @@ class Transcript:
     words: Sequence[Word]
     alternate: Sequence[Word]
     language: str
-    vocals: Sequence[Tuple[float, float]]
+    separated: bool = False
 
 
 @dataclass(frozen=True)
@@ -405,16 +405,18 @@ def _enhance(job: Job, status: JobStatus, folder: Path, low: int, high: int):
 
 
 class _WhisperProgress:
-    """Track whisper-cli's first pass and the ordered overlapping clip inputs."""
+    """Track the original recording and the second pass's audio inputs."""
 
-    def __init__(self, status: JobStatus, low: int, duration: float, clips: int):
+    def __init__(self, status: JobStatus, low: int, duration: float, clips: int, *, separated: bool = False):
         self.status = status
         self.low = low
         self.duration = duration
         self.clips = clips
+        self.separated = separated
         # Each short clip needs one encoder pass. Estimate the full mix's share in 30-second blocks.
         full_passes = max(1, math.ceil(duration / 30))
-        self.split = low + round((88 - low) * full_passes / (full_passes + clips))
+        second_passes = full_passes if separated else clips
+        self.split = low + round((88 - low) * full_passes / (full_passes + second_passes))
         self.index = -1
 
     def __call__(self, line: str) -> None:
@@ -430,6 +432,10 @@ class _WhisperProgress:
         if self.index == 0:
             completed = _audio_time(self.duration * progress / 100)
             self.status.report(self.low + (self.split - self.low) * progress // 100, "recognize-singing",
+                               detail=f"{completed} / {_audio_time(self.duration)}")
+        elif self.index == 1 and self.separated:
+            completed = _audio_time(self.duration * progress / 100)
+            self.status.report(self.split + (88 - self.split) * progress // 100, "recognize-vocals",
                                detail=f"{completed} / {_audio_time(self.duration)}")
         elif 1 <= self.index <= self.clips:
             fraction = (self.index - 1 + progress / 100) / self.clips
@@ -456,8 +462,6 @@ class SongRunner:
                                   status=status, transfer=transfer)
 
     def _recognize_words(self, job: Job, status: JobStatus, folder: Path, duration: float) -> Transcript:
-        import numpy as np
-
         name = job.options["audio_whisper_model"]
         whisper = whisper_models(self.models.catalogue)[name]
         model, = self._audio_model(WHISPER_GROUP, name, job, status, 11, 17)
@@ -466,52 +470,51 @@ class SongRunner:
         _run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(folder / "audio.wav"), "-ar", str(RATE), str(whole)],
              status, job.work_dir / "speech-resample.txt", job.work_dir / "speech-resample.log",
              "Could not resample the song")
-        vocals = []
+        vocals = None
         use_separator = job.options.get("audio_vocal_filter")
         if use_separator:
             try:
                 with self.models.use_audio_model(VOCALS_GROUP, VOCALS_PRESET):
                     graph, _ = self._audio_model(VOCALS_GROUP, VOCALS_PRESET, job, status, 19, 23)
-                    status.report(23, "prepare-vocals")
-                    pcm = audio_vocals.separate(job, status, folder, graph, duration)
-                with wave.open(str(whole), "rb") as wav:
-                    mix = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
-                sensitivity = job.options["audio_vocal_sensitivity"]
-                vocals = audio_vocals.activity(pcm, mix, sensitivity)
-                status.log("Demucs found %d vocal regions (%.1f s) at %s sensitivity" %
-                           (len(vocals), sum(end - start for start, end in vocals), sensitivity))
+                    vocals = audio_vocals.separate(job, status, folder, graph, duration)
             except (ModelError, OSError, RuntimeError) as exc:
                 status.log(f"Vocal separation skipped: {exc}")
-        if not vocals:
-            pcm = _enhance(job, status, folder, 41 if use_separator else 18, 43 if use_separator else 23)
         whisper_start = 45 if use_separator else 25
-        status.report(whisper_start - 1, "prepare-vocal-clips")
         windows = []
-        for start, end in vocals or [(0, len(pcm) / RATE)]:
-            limit = round(end * RATE)
-            for i in range(round(start * RATE), limit, round((WINDOW - OVERLAP) * RATE)):
-                stop = min(limit, i + round(WINDOW * RATE))
-                if not vocals and stop - i < RATE:
+        if vocals is None:
+            pcm = _enhance(job, status, folder, 41 if use_separator else 18, 43 if use_separator else 23)
+            status.report(whisper_start - 1, "prepare-vocal-clips")
+            for i in range(0, len(pcm), round((WINDOW - OVERLAP) * RATE)):
+                stop = min(len(pcm), i + round(WINDOW * RATE))
+                if stop - i < RATE:
                     break
                 path = folder / f"window-{i}.wav"
                 with wave.open(str(path), "wb") as clip:
                     clip.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
                     clip.writeframes(pcm[i:stop].tobytes())
                 windows.append((i / RATE, stop / RATE, path))
-                if vocals and stop == limit:
-                    break
         language = job.options["audio_language"]
         args = [WHISPER, "-m", str(model), "-l", language, "-t", str(min(8, os.cpu_count() or 1)),
                 "-ojf", "-mc", "0", "-nfa", "-dtw", whisper["dtw"], "-pp"]
-        args.extend(("-f", str(whole)))
-        for _, _, path in windows:
+        for path in [whole] + ([vocals] if vocals is not None else [path for _, _, path in windows]):
             args.extend(("-f", str(path)))
         status.log(f"Transcribing with Whisper {whisper['label']}")
         status.report(whisper_start, "load-whisper")
         _run(args, status, job.work_dir / "whisper.txt", job.work_dir / "whisper.log", "Whisper could not read the singing",
-             timeout=max(240, 6 * duration), on_progress=_WhisperProgress(status, whisper_start, duration, len(windows)))
+             timeout=max(240, 6 * duration),
+             on_progress=_WhisperProgress(status, whisper_start, duration, len(windows), separated=vocals is not None))
         status.report(89, "align-lyrics")
         continuous = json.loads(whole.with_suffix(".wav.json").read_text(encoding="utf-8"))
+        raw = _read_words(continuous, 0, duration)
+        if vocals is not None:
+            vocal_body = json.loads(vocals.with_suffix(".wav.json").read_text(encoding="utf-8"))
+            isolated = _read_words(vocal_body, 0, duration)
+            if isolated:
+                mix = sorted((word for word in raw if word.score >= 0.20), key=lambda word: word.start)
+                if language == "auto":
+                    language = vocal_body.get("result", {}).get("language", language)
+                return Transcript(_vocal_words(isolated, mix), mix, language, separated=True)
+            status.log("Whisper found no words in the isolated vocal track. Using the full recording.")
         pieces, languages = [], []
         for start, end, path in windows:
             body = json.loads(path.with_suffix(".wav.json").read_text(encoding="utf-8"))
@@ -521,14 +524,8 @@ class SongRunner:
         if language == "auto":
             language = (max(dict.fromkeys(languages), key=languages.count) if languages
                         else continuous.get("result", {}).get("language", "auto"))
-        raw = _read_words(continuous, 0, duration)
         clips = _merge_windows(pieces)
-        if vocals and clips:
-            mix = sorted((word for word in raw if word.score >= 0.20), key=lambda word: word.start)
-            return Transcript(_vocal_words(clips, mix), mix, language, vocals)
-        if vocals:
-            status.log("The separated vocal clips did not yield words. Using the full recording.")
-        return Transcript(_combine_words(raw, clips), clips, language, vocals)
+        return Transcript(_combine_words(raw, clips), clips, language)
 
     def __call__(self, job: Job, status: JobStatus, decoded: Path, changes: Sequence[Change], duration: float) -> str:
         work = job.work_dir
@@ -576,9 +573,8 @@ class SongRunner:
                     "lines": [[asdict(word) for word in line] for line in lines], "tempo": rhythm.bpm, "key": key}
             if job.options.get("audio_vocal_filter") or job.options.get("audio_lyric_review"):
                 data.update(before_review=[asdict(word) for word in transcript.words],
-                            alternate=[asdict(word) for word in transcript.alternate],
-                            vocal_regions=transcript.vocals, review=review)
-            if job.options.get("audio_vocal_filter"):
-                data["vocal_sensitivity"] = job.options["audio_vocal_sensitivity"]
+                            alternate=[asdict(word) for word in transcript.alternate], review=review)
+            if transcript.separated:
+                data["vocal_model"] = VOCALS_PRESET
             write_json(work / "singing.json", data)
         return song_chart(metadata, changes, rhythm, lines, duration, system)

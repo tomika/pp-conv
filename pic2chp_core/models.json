@@ -39,12 +39,12 @@
     }
   },
   "audio_vocals": {
-    "label": "Demucs HTDemucs INT8",
+    "label": "HTDemucs Fine-tuned",
     "hf": "HRSadeghi/demucs-onnx",
     "revision": "9128f6ee0f1b8e333b5b8d12613aefb3bebc249a",
     "files": [
-      {"name": "htdemucs_int8.onnx", "size": 84108789, "sha256": "2b461bd3e80690529ef75ef6bef16dbba727783e81411f7a3460ea06dcb11052"},
-      {"name": "htdemucs_int8.json", "size": 279, "sha256": "d808ba80fc27032bf9e035af8de7efc1c31306a3c156322e1c56d8312f3b4117"}
+      {"name": "htdemucs_ft_3.onnx", "size": 168683222, "sha256": "31baa94de72168b84feba38dbae38c99ac6c3877c4184e5892c837a4ea76f4e5"},
+      {"name": "htdemucs_ft_3.json", "size": 308, "sha256": "4a8f70ed80ef04b9c9cd13fdd94b1253fb51cdb8ba630421e2b4e823be3f2f25"}
     ]
   },
   "recommend": {

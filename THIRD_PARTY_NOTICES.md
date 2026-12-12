@@ -20,7 +20,7 @@ third-party software, each under its own license.
   are downloaded separately at run time.
 - [Demucs ONNX](https://github.com/HRSadeghi/demucs-onnx/tree/757ab9face37c20edd2e08ac82410da82320763b)
   and [ONNX Runtime](https://onnxruntime.ai/) (MIT) for optional vocal separation, with licenses
-  installed in `/opt/demucs/`. The [HTDemucs INT8 weights](https://huggingface.co/HRSadeghi/demucs-onnx)
+  installed in `/opt/demucs/`. The [HTDemucs Fine-tuned vocal weights](https://huggingface.co/HRSadeghi/demucs-onnx/blob/9128f6ee0f1b8e333b5b8d12613aefb3bebc249a/htdemucs_ft_3.onnx)
   are downloaded separately at run time.
 - [audiojs beat detection](https://github.com/audiojs/beat), pinned by integrity in
   `audio_tools/package-lock.json`. The packages include their licenses.

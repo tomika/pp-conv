@@ -22,10 +22,11 @@ const STAGE_LABELS = {
   "finalize-chords": "finalising chord text", "score-excerpts-start": "preparing a score excerpt",
   "decode-audio": "decoding audio", "recognize-audio-chords": "recognising chords",
   "read-audio-tags": "reading audio metadata", "detect-beats": "detecting tempo and beats",
-  "prepare-vocals": "preparing the singing audio", "find-vocal-regions": "finding where the singing starts and stops",
+  "prepare-vocals": "preparing the singing audio", "resample-vocals": "preparing the isolated vocal track",
   "prepare-vocal-clips": "preparing audio clips", "separate-vocals": "separating the singing",
   "import-audio-model": "copying the audio model", "download-audio-model": "downloading the audio model",
   "load-whisper": "loading Whisper", "recognize-singing": "Whisper is transcribing the full recording",
+  "recognize-vocals": "Whisper is transcribing the isolated vocal track",
   "recognize-vocal-clips": "Whisper is transcribing the clips",
   "prepare-lyric-review": "preparing uncertain lyrics for review", "transfer-lyric-model": "transferring the Qwen model",
   "load-lyric-model": "waiting for Qwen", "review-lyrics": "reviewing uncertain lyrics with Qwen",
@@ -1145,8 +1146,7 @@ async function loadSettings() {
 
 function renderVocalDefaults() {
   if (!state.caps || !state.settings) return;
-  const ids = ["audio_vocal_filter", "audio_vocal_sensitivity"];
-  vocalDefaultsForm.render(optionsFor(SONG_OPERATION).filter((option) => ids.includes(option.id)), state.settings.builtin);
+  vocalDefaultsForm.render(optionsFor(SONG_OPERATION).filter((option) => option.id === "audio_vocal_filter"), state.settings.builtin);
   vocalDefaultsForm.write(state.settings.defaults);
 }
 

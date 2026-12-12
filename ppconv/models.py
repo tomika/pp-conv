@@ -33,7 +33,7 @@ CHUNK = 1 << 20
 TASK_MEMORY = 15 * 60  # finished tasks stay visible this long
 WHISPER_GROUP = "audio/whisper"
 VOCALS_GROUP = "audio/vocals"
-VOCALS_PRESET = "htdemucs-int8"
+VOCALS_PRESET = "htdemucs-ft"
 
 
 class InUse(ModelError):

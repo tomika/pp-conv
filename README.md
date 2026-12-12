@@ -124,14 +124,12 @@ signature in the advanced options. The audio song uses German/Hungarian chord na
 
 The experimental singing pipeline has two optional switches.
 
-- **Separate singing** (`audio_vocal_filter`) uses the 84 MB Demucs HTDemucs INT8 model on the CPU.
-  Whisper transcribes the detected vocal regions with their original timestamps. Chordino and the
-  beat estimator use the original recording. The Whisper reading of the full mix remains available
-  for comparison. The **Vocal separation (Demucs)** section on the Models page manages its model
-  and saves the defaults for new jobs. **Vocal detection sensitivity** (`audio_vocal_sensitivity`)
-  controls which regions are sent to Whisper. Use `high` to include quieter singing or `low` to
-  require a more prominent vocal track. The default is `normal`. To use the separator offline, put both `htdemucs_int8.onnx` and
-  `htdemucs_int8.json` in `/import` or run the separator once with model downloads enabled.
+- **Separate singing** (`audio_vocal_filter`, off by default) uses the 169 MB HTDemucs Fine-tuned
+  vocal model on the CPU. Whisper transcribes the entire isolated vocal track at its original
+  timestamps and also reads the full mix for comparison. Chordino and the beat estimator use the
+  original recording. The **Vocal separation (Demucs)** section on the Models page manages the model
+  and saves the default for new jobs. For offline use, put `htdemucs_ft_3.onnx` and
+  `htdemucs_ft_3.json` in `/import` or run the separator once with model downloads enabled.
 - **Review lyrics with Qwen** (`audio_lyric_review`) uses Qwen3.5 9B Q8_0 and the service's local
   llama-server. For low-confidence words, it can select an alternative Whisper transcribed at the
   same point in the recording. Ambiguous words keep their original wording. The model uses the
@@ -140,7 +138,7 @@ The experimental singing pipeline has two optional switches.
 
 With **Keep files**, the job preserves the chord timings in `chords.json`, the beat analysis in
 `beats.json` and, when available, the timestamped singing analysis in `singing.json`. This includes
-the vocal regions and any Whisper readings and review decisions. Supplied lyrics take priority
+the vocal model used and any alternative Whisper readings and review decisions. Supplied lyrics take priority
 when they align to the recording.
 
 ```sh

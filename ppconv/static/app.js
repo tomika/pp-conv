@@ -586,6 +586,24 @@ function updateJob(element, job) {
   updateWhen(element, job);
 }
 
+const ETA_BASIS = {
+  history: "Estimated from earlier jobs of this kind on this service and from the progress so far",
+  progress: "Estimated from the progress so far (no earlier job of this kind yet)",
+  queue: "Estimated from the jobs ahead in the queue and from earlier jobs of this kind",
+};
+
+// The service's estimate, counted down since the status arrived; "" when it gives none.
+function etaText(job) {
+  if (!job.eta || !ACTIVE.has(job.state)) return "";
+  const passed = (performance.now() - state.statusAt) / 1000;
+  const left = fmtDuration(Math.max(1, job.eta.seconds - passed)).trim();
+  if (job.state === "queued" && job.eta.startsIn != null) {
+    const starts = job.eta.startsIn - passed;
+    return (starts >= 1 ? "starts in ~" + fmtDuration(starts).trim() + ", " : "") + "done in ~" + left;
+  }
+  return "~" + left + " left";
+}
+
 function updateWhen(element, job) {
   let text = fmtTime(job.created);
   if (job.started) {
@@ -594,7 +612,11 @@ function updateWhen(element, job) {
   } else if (job.finished) {
     text += "<br>never started";
   }
-  $(".when", element).innerHTML = text;
+  const eta = etaText(job);
+  if (eta) text += '<br><span class="eta">' + esc(eta) + "</span>";
+  const when = $(".when", element);
+  when.innerHTML = text;
+  when.title = eta ? ETA_BASIS[job.eta.basis] || "" : "";
 }
 
 function visibleJobs() {
@@ -1267,7 +1289,7 @@ async function poll() {
 setInterval(() => {
   if (!state.status) return;
   for (const job of state.status.jobs) {
-    if (job.state !== "running") continue;
+    if (job.state !== "running" && !(job.state === "queued" && job.eta)) continue;
     const element = $('.job[data-id="' + CSS.escape(job.id) + '"]');
     if (element) updateWhen(element, job);
   }

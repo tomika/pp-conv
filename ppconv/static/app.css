@@ -178,6 +178,7 @@ select:focus, input:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .last-log { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .error-text { font-size: 12px; color: var(--bad); white-space: pre-wrap; max-height: 3.2em; overflow: hidden; }
 .when { font-size: 12px; color: var(--muted); }
+.when .eta { color: var(--text); }
 .job-actions { display: flex; gap: 5px; justify-content: flex-end; flex-wrap: wrap; }
 .job-detail { padding: 0 2px 12px 64px; display: grid; gap: 10px; }
 @media (max-width: 900px) { .job-detail { padding-left: 2px; } }

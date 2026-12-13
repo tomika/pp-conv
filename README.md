@@ -229,9 +229,9 @@ from an https page only an https address or the service on the same device is re
 
 * **Jobs**: send pictures (automatic or a chosen operation) with any switches; every job (from
   the page or over REST) with its state, what the detection found, progress, stage, log,
-  timing, result download and cancel. Chord results are previewed; with the *Keep files*
-  switch the intermediate files (prepared picture, the model's raw answer, the measuring trace,
-  the Audiveris log) stay downloadable.
+  timing with the estimated remaining time, result download and cancel. Chord results are
+  previewed; with the *Keep files* switch the intermediate files (prepared picture, the model's
+  raw answer, the measuring trace, the Audiveris log) stay downloadable.
 * **Models**: one compact row per model (installed, downloading and `/import` quantizations at a
   glance); opened, every quantization with its size, how it fits this machine (in the GPU, GPU +
   system memory, CPU, too large) and its state; download (with progress, resumable,

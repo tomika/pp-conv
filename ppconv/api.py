@@ -99,9 +99,12 @@ def _job(service: Service, job_id: str) -> Job:
     return job
 
 
-def _job_public(service: Service, job: Job, detail: bool = True) -> Dict:
+def _job_public(service: Service, job: Job, detail: bool = True, estimates: Optional[Dict] = None) -> Dict:
     data = job.public(detail)
     data["position"] = service.jobs.position(job)
+    if estimates is None:
+        estimates = service.jobs.estimates() if not job.finished_state else {}
+    data["eta"] = estimates.get(job.id)
     data["links"] = {"self": "/api/jobs/%s" % job.id, "result": "/api/jobs/%s/result" % job.id,
                      "input": "/api/jobs/%s/input" % job.id}
     return data
@@ -110,7 +113,8 @@ def _job_public(service: Service, job: Job, detail: bool = True) -> Dict:
 @route("GET", r"/api/jobs")
 def jobs(service: Service, request: Request) -> Response:
     wanted = request.query.get("state")
-    found = [_job_public(service, j, False) for j in service.jobs.list() if not wanted or j.state == wanted]
+    estimates = service.jobs.estimates()
+    found = [_job_public(service, j, False, estimates) for j in service.jobs.list() if not wanted or j.state == wanted]
     return json_response({"jobs": found[:integer(request, "limit", 1000)], "revision": service.changes.revision})
 
 

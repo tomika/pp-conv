@@ -105,6 +105,11 @@ class LlmHost:
                     "lastUsed": self.last_used, "busy": self.holders > 0, "unloadAt": unload_at,
                     "idleMinutes": idle, "loads": self.loads}
 
+    def ready_with(self, spec: ServerSpec) -> bool:
+        """True when ``spec`` is loaded and answering: acquiring it takes no time."""
+        with self._lock:
+            return self.state == "ready" and self._spec == spec
+
     def uses(self, paths: Sequence[Path]) -> bool:
         with self._lock:
             if not self._spec or self.state == "stopped":

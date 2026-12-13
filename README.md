@@ -189,7 +189,8 @@ docker run -d --name pp-conv -p 127.0.0.1:8787:8787 -v pp-conv-data:/data --gpus
 ```
 
 `/data` holds `settings.json`, `custom-models.json` (the models added on the page),
-`logs/llama-server.log` and `models/`. A folder mounted at `/import` is searched for the pinned
+`eta-history.json` (how long earlier jobs took, for the remaining time), `logs/llama-server.log`
+and `models/`. A folder mounted at `/import` is searched for the pinned
 files: a llama.cpp / Hugging Face cache (by SHA-256), another pp-conv model folder, or plain
 `.gguf` files by name and size. The page shows which quantizations are there; installing one
 then copies it, verified, instead of downloading it.
@@ -274,7 +275,7 @@ layers. The context size also limits the combined image, prompt and answer token
 |---|---|
 | `POST /api/jobs` | start a job: the file as the raw body with `?operation=…&format=.jpg&name=…&options=<JSON>`, or `multipart/form-data` with `file`, `operation`, `options`, `name`; no operation means `auto`; `202` with the job and `Location` |
 | `POST /api/convert` | the same, but waits and answers with the result itself (`X-PP-Job` header; the `Content-Type` and the `Content-Disposition` file name tell what it is); `422` + job when it failed, `409` when cancelled, `202` + job after `?timeout=` seconds |
-| `GET /api/jobs/{id}` | the job: `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `percent`, `stage`, `error`, `log`, `position` in the queue, `route`, `detected`, `resultName`, `mediaType`, switches; `?since=<revision>&wait=30` waits for a change |
+| `GET /api/jobs/{id}` | the job: `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `percent`, `stage`, `error`, `log`, `position` in the queue, `eta` (see below), `route`, `detected`, `resultName`, `mediaType`, switches; `?since=<revision>&wait=30` waits for a change |
 | `GET /api/jobs/{id}/result` | `.chp` (`text/plain; charset=utf-8`), `.zip` (`application/zip`) or `.mxl` (`application/vnd.recordare.musicxml`); `?wait=30` waits for it |
 | `GET /api/jobs/{id}/input`, `…/files/{path}` | the uploaded picture; kept intermediate files |
 | `POST /api/jobs/{id}/cancel`, `DELETE /api/jobs/{id}` | cancel; cancel and remove. `DELETE /api/jobs?state=finished` clears finished jobs |
@@ -310,6 +311,16 @@ The progress `percent`: `detect` 1 for automatic jobs; for chords `download-mode
 `generate` 35–80 (tokens against the answer limit), `align-chords` 80–97, `write` 98; for
 scores the Audiveris steps 6–90 and `audiveris-export` 94.
 
+The remaining time `eta` of a running or waiting job: `{"seconds": 95, "basis": "history"}`, or
+`null` when the service cannot tell yet; a waiting job also has `startsIn`, the seconds until a
+worker of its queue is free. `basis` is `history` (earlier jobs of the same kind on this
+service), `progress` (no such job yet: the pace of this one) or `queue`. The estimate counts the
+work (per page, per minute of audio) apart from the stages that only download or load a model:
+a model that is already loaded adds nothing, a download goes at its measured speed, and a load
+takes as long as it took before. Each successful job adds to `/data/eta-history.json` per route,
+device (CPU or the GPU's name) and model. The value is computed when the job is answered;
+between answers, count it down on the client.
+
 ## Layout
 
 ```
@@ -323,6 +334,7 @@ scores the Audiveris steps 6–90 and `audiveris-export` 94.
 │   ├── detect.py     automatic choice: staves (sheet music) or not (song sheet)
 │   ├── pdfpages.py   PDF pages as pictures (Poppler) for the detection and PDF song sheets
 │   ├── jobs.py       queues, routing of automatic jobs, workers, progress, cancellation, retention
+│   ├── eta.py        remaining time: learned job durations, setup stages, queue waits
 │   ├── engines.py    detection, chord jobs and score jobs as job runners
 │   ├── llmhost.py    one llama-server kept running between jobs, idle unload
 │   ├── models.py     installed state, downloads, local copies, deletion

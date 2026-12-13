@@ -414,11 +414,14 @@ class ModelStore:
             status.log("%s:%s is not installed: %s %.1f GB" % (
                 model, quant, "copying" if all(self.local_source(f) for f in missing) else "downloading",
                 sum(f.size for f in missing) / 1e9))
+            remaining_in_stage = getattr(status, "remaining_in_stage", None)
             while not task.finished_event.wait(0.5):
                 if transfer:
                     transfer(task.done, task.total)
                 else:
                     status.report(3 + int(8 * task.fraction), "download-model")
+                if remaining_in_stage and task.speed > 0:
+                    remaining_in_stage(max(0, task.total - task.done) / task.speed)
             if task.state != "done":
                 raise ModelError("%s:%s could not be installed: %s" % (model, quant, task.error or task.state))
         return [self.path(f) for f in files]

@@ -10,7 +10,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Mapping, Optional, Sequence, Tuple
 
 from pic2chp_core import llm
 
@@ -482,6 +482,15 @@ def _whisper_gpu(setting: str, size: int, status: JobStatus, lister) -> Optional
     return int(re.search(r"\d*$", best.name)[0] or 0)
 
 
+def eta_keys(options: Mapping, device: Optional[str] = None) -> List[str]:
+    """The kinds of audio job for the remaining-time estimate, the most specific first."""
+    parts = [str(options.get("audio_whisper_model") or "")]
+    parts += [name for name, key in (("vocals", "audio_vocal_filter"), ("review", "audio_lyric_review"),
+                                     ("lyrics", "audio_lyrics")) if options.get(key)]
+    base = "audio-song|" + "+".join(parts)
+    return ([base + "|" + device] if device else []) + [base]
+
+
 class SongRunner:
     def __init__(self, models: ModelStore, review=None, devices=llm.list_devices):
         self.models = models
@@ -540,6 +549,7 @@ class SongRunner:
             args.extend(("-f", str(path)))
         device_setting = job.options.get("audio_whisper_device") or "auto"
         gpu = _whisper_gpu(device_setting, whisper["size"], status, self.devices)
+        status.expect(eta_keys(job.options, "cpu" if gpu is None else "gpu"), setup=job.eta_setup)
 
         def transcribe(device: Optional[int]) -> None:
             status.check()
@@ -588,6 +598,8 @@ class SongRunner:
         work = job.work_dir
         folder = decoded.parent
         info, beat_file = folder / "tags.json", work / "beats.json"
+        review = job.options.get("audio_lyric_review") and self.review and not job.options.get("audio_lyrics")
+        status.expect(eta_keys(job.options), units=duration / 60, setup=["load-lyric-model"] if review else [])
         status.report(8, "read-audio-tags")
         _run(["ffprobe", "-v", "error", *MEDIA_INPUT, "-show_entries", "format_tags", "-of", "json"],
              status, info, work / "metadata.log", "Could not read audio metadata", input_file=job.input_path)

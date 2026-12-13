@@ -17,6 +17,7 @@ from .audio_review import LyricReviewer
 from .audio_song import SongRunner
 from .catalogue import CustomModels
 from .engines import AUTO_OUTPUTS, OPERATIONS, ROUTE_OPTIONS, ROUTES, ChordsRunner, DetectRunner, DeviceCache, ScoreRunner
+from .eta import EtaHistory
 from .jobs import Job, JobManager
 from .llmhost import LlmHost
 from .models import ModelError, ModelStore
@@ -53,7 +54,8 @@ class Service:
                                runners or {"detect": DetectRunner(), "llm": self.chords, "omr": self.score,
                                            "audio": AudioRunner(song)},
                                self.settings.service, routes=ROUTES,
-                               options_for=lambda request, route: self.effective(request, ROUTE_OPTIONS[route]))
+                               options_for=lambda request, route: self.effective(request, ROUTE_OPTIONS[route]),
+                               history=EtaHistory(self.data_dir / "eta-history.json"))
         self.started_at = time.time()
 
     # ---------------------------------------------------------------------------- lifecycle
@@ -183,12 +185,14 @@ class Service:
 
     def status(self) -> Dict:
         jobs = self.jobs.list()
+        estimates = self.jobs.estimates()
         counts: Dict[str, int] = {}
         listed = []
         for job in jobs:
             counts[job.state] = counts.get(job.state, 0) + 1
             entry = job.public()
             entry["position"] = self.jobs.position(job) if job.state == "queued" else None
+            entry["eta"] = estimates.get(job.id)
             listed.append(entry)
         return {"revision": self.changes.revision, "time": time.time(), "version": VERSION,
                 "startedAt": self.started_at, "llm": self.llm.status(), "jobs": listed, "counts": counts,

@@ -286,13 +286,14 @@ class ChordsRunner:
         except pdfpages.PdfError as exc:
             raise RuntimeError(str(exc)) from exc
         plan = self.plan(job.options, "chords-split" if split else "chords", prompt_file, keep)
+        review_chords = bool(job.options.get("ocr_reread") and plan.preset == "visionpsy2-850m" and
+                             plan.args.mode == "hybrid" and not plan.args.no_reread and not prompt_file)
+        self._expect(status, plan, route, bool(scores_by_page), review_chords, sum(map(len, pages)))
         paths: List[Path] = []
         if plan.preset is not None:
             paths = self.store.ensure(plan.preset, plan.model["quant"], offline=bool(plan.args.offline),
                                       status=status)
         spec = self.spec(plan, paths)
-        review_chords = (job.options.get("ocr_reread") and plan.preset == "visionpsy2-850m" and
-                         plan.args.mode == "hybrid" and not plan.args.no_reread and not prompt_file)
         read_end = MIXED_CHORDS_END if scores_by_page else 97
         if review_chords:
             read_end = 67 if scores_by_page else 85
@@ -407,6 +408,25 @@ class ChordsRunner:
             return Result(pipeline.conversion_bytes(text, "chords-split"), ".zip", ZIP_TYPE)
         return Result(pipeline.conversion_bytes(text, "chords"), ".chp", CHP_TYPE)
 
+    def _expect(self, status: JobStatus, plan: ChordPlan, route: str, excerpts: bool, review: bool,
+                units: int) -> None:
+        """Tell the remaining-time estimate what kind of job this is and what it still sets up."""
+        setup = []
+        planned: List[Path] = []
+        if plan.preset is not None:
+            quant = plan.model["quant"]
+            if not self.store.installed(plan.preset, quant):
+                setup.append("download-model")
+            planned = [self.store.path(f) for f in self.store.files(plan.preset, quant)]
+        if not self.llm.ready_with(self.spec(plan, planned)):
+            setup.append("load-model")
+        if review:  # LightOnOCR replaces the model for the doubtful chords, then it is loaded again
+            setup += ["load-chord-ocr", "reload-model"]
+        device = ", ".join(d.description or d.name for d in plan.chosen) or "cpu"
+        kind = route + ("+excerpts" if excerpts else "") + ("+review" if review else "")
+        status.expect(["%s|%s|%s" % (kind, device, plan.model.get("name", "")), "%s|%s" % (kind, device),
+                       "%s|%s" % (route, "gpu" if plan.chosen else "cpu")], units=units, setup=setup)
+
     def _review_chords(self, strips: List[geometry.ChordReview], primary: ChordPlan, status: JobStatus,
                        start: int, end: int) -> None:
         status.report(start, "load-chord-ocr")
@@ -512,6 +532,7 @@ class ScoreRunner:
     def __call__(self, job: Job, status: JobStatus) -> bytes:
         values = job.options
         status.report(3, "preparing")
+        status.expect(["score"])
         picture = job.input_path
         if picture.suffix.lower() not in SCORE_INPUTS:  # e.g. a .webp that the detection found to be sheet music
             from PIL import Image

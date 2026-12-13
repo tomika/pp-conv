@@ -20,8 +20,9 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Deque, Dict, List, Mapping, Optional, Sequence, Union
+from typing import Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from . import eta
 from .util import Cancelled, Changes, Throttle
 
 log = logging.getLogger("pp-conv")
@@ -88,12 +89,20 @@ class Job:
         self.error = ""
         self.created = time.time()
         self.started: Optional[float] = None
+        self.first_started: Optional[float] = None  # an automatic job starts again on its route
         self.finished: Optional[float] = None
         self.result_size = 0
         self.revision = 1
         self.log: Deque[List] = collections.deque(maxlen=LOG_LINES)
         self.cancel_event = threading.Event()
         self.done_event = threading.Event()
+        # For the remaining time (eta.py): progress since the job started running on its queue,
+        # and what its runner told about it.
+        self.timeline: eta.Timeline = []
+        self.eta_keys: Tuple[str, ...] = ()
+        self.eta_units: Optional[float] = None
+        self.eta_setup: Tuple[str, ...] = ()
+        self.stage_left: Optional[Tuple[str, float, float]] = None  # (stage, seconds, when told)
 
     @property
     def input_path(self) -> Path:
@@ -166,9 +175,24 @@ class JobStatus:
         percent = max(self.job.percent, min(99, int(percent)))
         if (percent, stage, detail) != (self.job.percent, self.job.stage, self.job.stage_detail):
             stage_changed = stage != self.job.stage
+            if (stage_changed or percent != self.job.percent) and len(self.job.timeline) < eta.MAX_TIMELINE:
+                self.job.timeline.append((time.time(), percent, stage))
             self.job.percent, self.job.stage, self.job.stage_detail = percent, stage, detail
             if self._throttle() or stage_changed:
                 self.changed(self.job)
+
+    def expect(self, keys: Sequence[str], units: Optional[float] = None, setup: Iterable[str] = ()) -> None:
+        """What kind of job this is, for its remaining time: ``keys`` from the most to the least
+        specific (route, device, model ...), ``units`` of work (pages, minutes of audio) and the
+        setup stages still ahead (eta.SETUP_STAGES: a model to download or load)."""
+        self.job.eta_keys = tuple(keys)
+        if units:
+            self.job.eta_units = float(units)
+        self.job.eta_setup = tuple(setup)
+
+    def remaining_in_stage(self, seconds: Optional[float]) -> None:
+        """How long the current stage still takes, when the runner can tell (a download)."""
+        self.job.stage_left = None if seconds is None else (self.job.stage, float(seconds), time.time())
 
     def log(self, message: str) -> None:
         self.check()
@@ -191,7 +215,8 @@ class JobManager:
     def __init__(self, root: Path, changes: Changes, operations: Mapping[str, Operation],
                  runners: Mapping[str, Runner], setting: Callable[[str], int],
                  routes: Optional[Mapping[str, str]] = None,
-                 options_for: Optional[Callable[[Dict, str], Dict]] = None):
+                 options_for: Optional[Callable[[Dict, str], Dict]] = None,
+                 history: Optional[eta.EtaHistory] = None):
         """``runners``: queue name -> runner. ``routes``: route -> queue (default: every operation
         that is not detected is its own route). ``options_for(request options, route)``: the
         effective switches of a job that was routed after detection."""
@@ -203,6 +228,7 @@ class JobManager:
         self.routes = dict(routes) if routes is not None else {
             op.id: op.queue for op in operations.values() if op.queue != "detect"}
         self.options_for = options_for or (lambda request, route: dict(request))
+        self.history = history or eta.EtaHistory()
         self._lock = threading.Condition()
         self._jobs: "collections.OrderedDict[str, Job]" = collections.OrderedDict()
         self._queues: Dict[str, Deque[str]] = {name: collections.deque() for name in runners}
@@ -244,6 +270,9 @@ class JobManager:
                 if job is None or job.state != "queued":
                     continue
                 job.state, job.started, job.stage = "running", time.time(), "starting"
+                job.first_started = job.first_started or job.started
+                job.timeline = [(job.started, job.percent, job.stage)]
+                job.eta_keys, job.eta_units, job.eta_setup, job.stage_left = (), None, (), None
             self._changed(job)
             self._execute(job)
 
@@ -264,6 +293,11 @@ class JobManager:
             job.result_path.write_bytes(result.data)
             job.result_size = len(result.data)
             job.state, job.percent, job.stage = "done", 100, "done"
+            job.finished = time.time()
+            try:
+                self.history.learn(job)
+            except Exception:  # noqa: BLE001 - an estimate must never fail a job
+                log.exception("learning the duration of job %s", job.id)
             if not job.options.get("keep"):
                 shutil.rmtree(job.work_dir, ignore_errors=True)
         except Cancelled:
@@ -297,7 +331,7 @@ class JobManager:
         self._changed(job)
 
     def _finish(self, job: Job) -> None:
-        job.finished = time.time()
+        job.finished = job.finished or time.time()
         if job.error:
             job.log.append([job.finished, "error: " + job.error])
         log.info("job %s %s (%s%s, %s) in %.1f s%s", job.id, job.state, job.operation.id,
@@ -362,6 +396,21 @@ class JobManager:
         with self._lock:
             queue = self._queues[self.queue_of(job)]
             return list(queue).index(job.id) + 1 if job.id in queue else None
+
+    def estimates(self) -> Dict[str, Dict]:
+        """The remaining time of every running and waiting job that can be estimated, as the
+        API gives it (job id -> {seconds, basis[, startsIn]})."""
+        with self._lock:
+            running = [j for j in self._jobs.values() if j.state == "running"]
+            queues = {name: (self._target(name), [self._jobs[i] for i in ids if i in self._jobs
+                                                   and self._jobs[i].state == "queued"])
+                      for name, ids in self._queues.items()}
+        try:
+            found = eta.estimates(self.history, running, queues, self.queue_of)
+        except Exception:  # noqa: BLE001 - an estimate must never break a status answer
+            log.exception("estimating the remaining time")
+            return {}
+        return {job_id: eta.public(estimate) for job_id, estimate in found.items()}
 
     def cancel(self, job_id: str) -> Optional[Job]:
         with self._lock:

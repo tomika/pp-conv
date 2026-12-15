@@ -130,14 +130,17 @@ LRC timestamps, the service places chords directly at the supplied times. The ti
 come from the audio tags or the optional overrides. If the metre estimate is weak, supply a time
 signature in the advanced options. The audio song uses German/Hungarian chord names by default.
 
-The experimental singing pipeline has two optional switches.
+The experimental singing pipeline has two configurable switches.
 
-- **Separate singing** (`audio_vocal_filter`, off by default) uses the 169 MB HTDemucs Fine-tuned
+- **Separate singing** (`audio_vocal_filter`, on by default) uses the 169 MB HTDemucs Fine-tuned
   vocal model on the CPU. Whisper transcribes the entire isolated vocal track at its original
   timestamps and also reads the full mix for comparison. Chordino and the beat estimator use the
   original recording. The **Vocal separation (Demucs)** section on the Models page manages the model
   and saves the default for new jobs. For offline use, put `htdemucs_ft_3.onnx` and
   `htdemucs_ft_3.json` in `/import` or run the separator once with model downloads enabled.
+  The first online conversion downloads the separator if needed. Turn this setting off to skip
+  vocal separation and its CPU cost. If the separator cannot run, Whisper uses the full mix and
+  overlapping clips. If the isolated track yields no words, Whisper uses the full mix.
 - **Review lyrics with Qwen** (`audio_lyric_review`) uses Qwen3.5 9B Q8_0 and the service's local
   llama-server. For low-confidence words, it can select an alternative Whisper transcribed at the
   same point in the recording. Ambiguous words keep their original wording. The model uses the

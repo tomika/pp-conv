@@ -139,7 +139,7 @@ AUDIO_OPTIONS = [
     Option("audio_composer", "text", "Composer", "Override the composer from the audio file",
            "Audio", ("audio-song",), request_only=True, advanced=True),
     Option("audio_vocal_filter", "flag", "Separate singing", "Transcribe the full HTDemucs vocal track",
-           "Audio", ("audio-song",), default=False),
+           "Audio", ("audio-song",), default=True),
     Option("audio_lyric_review", "flag", "Review lyrics with Qwen", "Compare uncertain readings using Qwen3.5 9B Q8",
            "Audio", ("audio-song",), default=False),
 ]
